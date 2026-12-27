@@ -1,0 +1,163 @@
+{
+  "relics": {
+    "ember_torch": {
+      "id": "ember_torch",
+      "name": "Ember Torch",
+      "element": "fire",
+      "color": "#ff7a1a",
+      "range_min": 1,
+      "range_max": 2,
+      "damage": 1,
+      "shape": "single_or_line",
+      "desc": "1 flat dmg; ignites target tile & Forest (+1 DoT/turn, strips cover, melts Ice)."
+    },
+    "kinetic_gauntlet": {
+      "id": "kinetic_gauntlet",
+      "name": "Kinetic Gauntlet",
+      "element": "kinetic",
+      "color": "#8ef6ff",
+      "range_min": 1,
+      "range_max": 1,
+      "damage": 1,
+      "push": 1,
+      "shape": "directional_push",
+      "desc": "1 flat dmg; shoves target 1 tile straight back (+1 Bump if blocked)."
+    },
+    "storm_conduit": {
+      "id": "storm_conduit",
+      "name": "Storm Conduit",
+      "element": "storm",
+      "color": "#2de2e6",
+      "range_min": 1,
+      "range_max": 2,
+      "damage": 2,
+      "chain_damage": 1,
+      "chain_max": 2,
+      "shape": "chain_lightning",
+      "desc": "2 flat dmg + jumps 1 dmg to up to 2 adjacent/wet foes; cancels wet telegraphs."
+    },
+    "void_singularity": {
+      "id": "void_singularity",
+      "name": "Void Singularity",
+      "element": "void",
+      "color": "#c84bff",
+      "range_min": 1,
+      "range_max": 2,
+      "damage": 0,
+      "pull": 1,
+      "shape": "cross_pull",
+      "desc": "Target tile pulls all 4 orthogonal neighbors 1 tile inward (+1 Bump on clash)."
+    },
+    "judgment_crest": {
+      "id": "judgment_crest",
+      "name": "Judgment Crest",
+      "element": "judgment",
+      "color": "#ffd54f",
+      "range_min": 1,
+      "range_max": 2,
+      "damage": 2,
+      "push": 1,
+      "shape": "radial_push",
+      "desc": "2 flat dmg center + pushes all 4 surrounding tiles 1 tile outward."
+    },
+    "frost_sigil": {
+      "id": "frost_sigil",
+      "name": "Frost Sigil",
+      "element": "frost",
+      "color": "#80e5ff",
+      "range_min": 1,
+      "range_max": 2,
+      "damage": 0,
+      "shape": "freeze",
+      "desc": "Freezes target (cancels telegraph, shatters on 1 dmg) & freezes Water beneath."
+    }
+  },
+  "signature_abilities": {
+    "ram_punch": {
+      "id": "ram_punch",
+      "name": "Ram Punch",
+      "element": "kinetic",
+      "color": "#8ef6ff",
+      "range_min": 1,
+      "range_max": 1,
+      "damage": 1,
+      "push": 1,
+      "desc": "1 flat dmg + push 1 tile straight back."
+    },
+    "smoke_dash": {
+      "id": "smoke_dash",
+      "name": "Smoke Dash",
+      "element": "smoke",
+      "color": "#c5c3d4",
+      "range_min": 1,
+      "range_max": 2,
+      "damage": 0,
+      "desc": "Leap to a nearby open tile & drop Smoke (cancels enemy telegraphs)."
+    },
+    "joust_skewer": {
+      "id": "joust_skewer",
+      "name": "Joust Skewer",
+      "element": "kinetic",
+      "color": "#8ef6ff",
+      "range_min": 1,
+      "range_max": 1,
+      "damage": 1,
+      "push": 1,
+      "desc": "Charge into target, dealing 1 flat dmg and pushing them 1 tile aside."
+    },
+    "ember_arrow": {
+      "id": "ember_arrow",
+      "name": "Ember Arrow",
+      "element": "fire",
+      "color": "#ff7a1a",
+      "range_min": 1,
+      "range_max": 2,
+      "damage": 1,
+      "desc": "1 flat dmg + ignites tile/Forest (strips Forest cover)."
+    },
+    "shield_brace": {
+      "id": "shield_brace",
+      "name": "Shield Brace",
+      "element": "kinetic",
+      "color": "#8ef6ff",
+      "range_min": 1,
+      "range_max": 1,
+      "damage": 1,
+      "push": 1,
+      "desc": "Swap position with adjacent ally OR push adjacent enemy 1 tile."
+    },
+    "judgment_drop": {
+      "id": "judgment_drop",
+      "name": "Judgment Drop",
+      "element": "judgment",
+      "color": "#ffd54f",
+      "range_min": 1,
+      "range_max": 2,
+      "damage": 2,
+      "push": 1,
+      "desc": "Jump up to 2 tiles onto an open tile, slam 2 dmg & push all 4 neighbors outward."
+    },
+    "shock_shell": {
+      "id": "shock_shell",
+      "name": "Shock Shell",
+      "element": "kinetic",
+      "color": "#8ef6ff",
+      "range_min": 2,
+      "range_max": 3,
+      "damage": 1,
+      "push": 1,
+      "desc": "Arc over obstacles: 1 flat dmg center & push all 4 orthogonal neighbors outward 1 tile."
+    },
+    "void_pull": {
+      "id": "void_pull",
+      "name": "Void Pull",
+      "element": "void",
+      "color": "#c84bff",
+      "range_min": 1,
+      "range_max": 2,
+      "damage": 0,
+      "pull": 1,
+      "desc": "Pull target 1 tile inward toward caster (or all 4 neighbors when upgraded)."
+    }
+  }
+}

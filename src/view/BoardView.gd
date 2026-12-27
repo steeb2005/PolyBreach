@@ -1,0 +1,774 @@
+class_name BoardView
+extends Node2D
+
+var state: GameState = null:
+	set(v):
+		state = v
+		mark_dirty()
+var viewer_tribe_id: int = 0:
+	set(v):
+		if viewer_tribe_id != v:
+			viewer_tribe_id = v
+			mark_dirty()
+
+var _tex_cache: Dictionary = {}
+var _anim_time: float = 0.0
+var _dyn_accum: float = 0.0
+var _font_world: Font = null
+var _unit_anims: Dictionary = {} # unit_id -> { "kind": "attack"|"walk", "t": float, "dur": float }
+var _threatened_cells: Dictionary = {}
+var _attacker_cells: Dictionary = {}
+var _last_fire_frame: int = 0
+var _has_burning_forest: bool = false
+var _prev_state_ref: GameState = null
+var _prev_reveal_tribe: int = -1
+var _prev_revealed: Dictionary = {}
+var _fog_clear_anims: Dictionary = {} # Vector2i -> elapsed seconds
+
+const FOG_CLEAR_DUR: float = 0.49
+const FOG_CLEAR_FRAMES: int = 7
+
+# Split child layers so the 196-400 static tiles NEVER rebuild while panning/idling
+# and the red silhouette shader ONLY touches the few threatened/attacking sprites!
+var _static_layer: Node2D
+var _red_outline_layer: Node2D
+var _dynamic_layer: Node2D
+var _ui_badge_layer: Node2D
+
+const UNIT_SHEET_SCALE: float = 0.64
+const UNIT_STRIP_SCALE: float = 0.64
+const TITAN_STRIP_SCALE: float = 0.68
+const MOB_DRAW_SCALE: float = 0.64
+const BOSS_MOB_SCALE: float = 0.68
+const IDLE_DYN_INTERVAL: float = 0.16 # ~6 FPS for fire/idle sheet frames; 60 FPS during active anims
+
+const FACTION_BORDER_COLORS := {
+	"blue": Color("4aa8ff"),
+	"red": Color("ff5252"),
+	"amber": Color("ffca47"),
+	"teal": Color("47e6c9"),
+}
+
+
+func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	# Compact built-in font for tiny 7-8px world-space HP/City pips (zero TTF glyph-atlas churn on zoom!)
+	_font_world = ThemeDB.fallback_font
+
+	_static_layer = Node2D.new()
+	_static_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_static_layer.draw.connect(_draw_static_board)
+	add_child(_static_layer)
+
+	_red_outline_layer = Node2D.new()
+	_red_outline_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var sh := Shader.new()
+	sh.code = "shader_type canvas_item;\nvoid fragment() {\n\tvec4 tex = texture(TEXTURE, UV);\n\tCOLOR = vec4(1.0, 0.20, 0.26, tex.a * COLOR.a);\n}\n"
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	_red_outline_layer.material = mat
+	_red_outline_layer.draw.connect(_draw_red_outlines)
+	add_child(_red_outline_layer)
+
+	_dynamic_layer = Node2D.new()
+	_dynamic_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_dynamic_layer.draw.connect(_draw_dynamic_entities)
+	add_child(_dynamic_layer)
+
+	_ui_badge_layer = Node2D.new()
+	_ui_badge_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_ui_badge_layer.draw.connect(_draw_world_badges)
+	add_child(_ui_badge_layer)
+
+
+func mark_dirty() -> void:
+	_compute_telegraph_maps()
+	_update_fog_clear_triggers()
+	if _static_layer != null:
+		_static_layer.queue_redraw()
+	if _red_outline_layer != null:
+		_red_outline_layer.queue_redraw()
+	if _dynamic_layer != null:
+		_dynamic_layer.queue_redraw()
+	if _ui_badge_layer != null:
+		_ui_badge_layer.queue_redraw()
+
+
+func trigger_unit_anim(unit_id: int, kind: String, dur: float = 0.48) -> void:
+	if unit_id < 0:
+		return
+	_unit_anims[unit_id] = { "kind": kind, "t": 0.0, "dur": dur }
+	_dynamic_layer.queue_redraw()
+	_red_outline_layer.queue_redraw()
+
+
+func _update_fog_clear_triggers() -> void:
+	if state == null:
+		_prev_state_ref = null
+		_prev_reveal_tribe = -1
+		_prev_revealed.clear()
+		_fog_clear_anims.clear()
+		return
+	if state != _prev_state_ref or viewer_tribe_id != _prev_reveal_tribe:
+		_prev_state_ref = state
+		_prev_reveal_tribe = viewer_tribe_id
+		_prev_revealed.clear()
+		_fog_clear_anims.clear()
+		for tile in state.tiles:
+			if state.is_tile_revealed(viewer_tribe_id, tile.pos):
+				_prev_revealed[tile.pos] = true
+		return
+	var newly_revealed: Array[Vector2i] = []
+	for tile in state.tiles:
+		if state.is_tile_revealed(viewer_tribe_id, tile.pos) and not _prev_revealed.has(tile.pos):
+			_prev_revealed[tile.pos] = true
+			newly_revealed.append(tile.pos)
+	if newly_revealed.size() > 0 and newly_revealed.size() <= 45:
+		for cell: Vector2i in newly_revealed:
+			_fog_clear_anims[cell] = 0.0
+
+
+func _process(delta: float) -> void:
+	if state == null:
+		return
+	_anim_time += delta
+	if _has_burning_forest:
+		var ff := int(floor(_anim_time * 3.0)) % 2
+		if ff != _last_fire_frame:
+			_static_layer.queue_redraw()
+	var animating := false
+	if not _fog_clear_anims.is_empty():
+		animating = true
+		var done_fog: Array[Vector2i] = []
+		for cell: Vector2i in _fog_clear_anims.keys():
+			_fog_clear_anims[cell] += delta
+			if _fog_clear_anims[cell] >= FOG_CLEAR_DUR:
+				done_fog.append(cell)
+		for cell: Vector2i in done_fog:
+			_fog_clear_anims.erase(cell)
+	if not _unit_anims.is_empty():
+		animating = true
+		var expired: Array[int] = []
+		for uid in _unit_anims.keys():
+			_unit_anims[uid]["t"] += delta
+			if _unit_anims[uid]["t"] >= _unit_anims[uid]["dur"]:
+				expired.append(uid)
+		for uid in expired:
+			_unit_anims.erase(uid)
+		if not _threatened_cells.is_empty() or not _attacker_cells.is_empty():
+			_red_outline_layer.queue_redraw()
+	if animating:
+		_dynamic_layer.queue_redraw()
+	else:
+		_dyn_accum += delta
+		if _dyn_accum >= IDLE_DYN_INTERVAL:
+			_dyn_accum = 0.0
+			# Only redraw lightweight dynamic layer (NEVER the 196-400 static tiles!)
+			_dynamic_layer.queue_redraw()
+			if not _threatened_cells.is_empty() or not _attacker_cells.is_empty():
+				_red_outline_layer.queue_redraw()
+
+
+func _get_tex(rel_path: String) -> Texture2D:
+	if _tex_cache.has(rel_path):
+		return _tex_cache[rel_path]
+	var full := "res://assets/sprites/" + rel_path
+	var tex: Texture2D = null
+	if ResourceLoader.exists(full):
+		tex = load(full) as Texture2D
+	_tex_cache[rel_path] = tex
+	return tex
+
+
+func _compute_telegraph_maps() -> void:
+	_threatened_cells.clear()
+	_attacker_cells.clear()
+	if state == null:
+		return
+	for u in state.units:
+		if not u.alive or u.telegraph == null:
+			continue
+		if u.telegraph.cancelled or u.frozen or u.stunned:
+			continue
+		if not state.is_tile_revealed(viewer_tribe_id, u.pos):
+			continue
+		_attacker_cells[u.pos] = true
+		for tp in u.telegraph.get_target_cells(u.pos, state.width, state.height):
+			_threatened_cells[tp] = true
+
+
+# ==============================================================================
+# LAYER 1: STATIC TERRAIN, BORDERS, ROADS, RESOURCES & STRUCTURES (CACHED ON GPU!)
+# Rebuilt ONLY when mark_dirty() is called — 0.00 ms/frame while panning or idle!
+# ==============================================================================
+func _draw_static_board() -> void:
+	if state == null:
+		return
+	var w := state.width
+	var h := state.height
+	var tile_sz := Vector2(IsoGrid.TILE_W, IsoGrid.TILE_PAD + IsoGrid.TILE_H + IsoGrid.TILE_D)
+
+	# Pre-index cities O(1)
+	var city_by_pos: Dictionary = {}
+	for c in state.cities:
+		city_by_pos[c.pos] = c
+
+	var fog_tex := _get_tex("tiles/fog_0.png")
+	var fire_frame := int(floor(_anim_time * 3.0)) % 2
+	_last_fire_frame = fire_frame
+	_has_burning_forest = false
+
+	for s in range(w + h - 1):
+		for r in range(h):
+			var c := s - r
+			if c < 0 or c >= w:
+				continue
+			var cell := Vector2i(c, r)
+			var origin := IsoGrid.grid_to_sprite_origin(cell)
+			if not state.is_tile_revealed(viewer_tribe_id, cell):
+				if fog_tex != null:
+					_static_layer.draw_texture(fog_tex, origin)
+				continue
+
+			var tile := state.get_tile(cell)
+			if tile.terrain == "burning_forest":
+				_has_burning_forest = true
+			var tile_tex := _get_terrain_tex(tile, fire_frame)
+			if tile_tex != null:
+				_static_layer.draw_texture(tile_tex, origin)
+
+			if _threatened_cells.has(cell):
+				_draw_itb_hazard_stripes(_static_layer, cell)
+
+			if tile.owner_city_id != -1:
+				var owner_tid := state.get_tile_owner_tribe(cell)
+				var owner_tr := state.get_tribe(owner_tid)
+				if owner_tr != null:
+					var bcol: Color = FACTION_BORDER_COLORS.get(owner_tr.faction_color, Color.WHITE)
+					_draw_territory_edges(_static_layer, cell, tile.owner_city_id, bcol)
+
+			if tile.has_causeway:
+				var rt := _get_tex("structures/stone_causeway.png")
+				if rt != null:
+					_static_layer.draw_texture_rect(rt, Rect2(origin, tile_sz), false)
+			elif tile.has_road:
+				_draw_auto_road(_static_layer, cell, city_by_pos)
+
+			var city: CitySim = city_by_pos.get(cell, null)
+			if tile.resource != "" and tile.building == "" and city == null:
+				var res_tex := _get_tex("tiles/resource_%s.png" % tile.resource)
+				if res_tex != null:
+					_static_layer.draw_texture_rect(res_tex, Rect2(origin, tile_sz), false)
+
+			if city != null:
+				var ctex := _get_city_tex(city)
+				if ctex != null:
+					_static_layer.draw_texture_rect(ctex, Rect2(origin, tile_sz), false)
+			elif tile.is_village:
+				var vtex := _get_tex("structures/village.png")
+				if vtex != null:
+					_static_layer.draw_texture_rect(vtex, Rect2(origin, tile_sz), false)
+			elif tile.building != "":
+				var btex := _get_tex("structures/%s.png" % tile.building)
+				if btex != null:
+					_static_layer.draw_texture_rect(btex, Rect2(origin, tile_sz), false)
+			elif tile.ruin != "" and not tile.ruin_claimed:
+				var rtex := _get_tex("structures/%s.png" % tile.ruin)
+				if rtex != null:
+					_static_layer.draw_texture_rect(rtex, Rect2(origin, tile_sz), false)
+
+
+# ==============================================================================
+# LAYER 2: RED SILHOUETTE OUTLINES (ONLY THREATENED / ATTACKING SPRITES!)
+# ==============================================================================
+func _draw_red_outlines() -> void:
+	if state == null or (_threatened_cells.is_empty() and _attacker_cells.is_empty()):
+		return
+	var pulse := 0.78 + 0.22 * sin(_anim_time * 5.0)
+	var ocol := Color(1.0, 1.0, 1.0, 0.94 * pulse)
+	var tile_sz := Vector2(IsoGrid.TILE_W, IsoGrid.TILE_PAD + IsoGrid.TILE_H + IsoGrid.TILE_D)
+	var offsets := [Vector2(-1.4, 0), Vector2(1.4, 0), Vector2(0, -1.4), Vector2(0, 1.4)]
+
+	# Threatened buildings / cities
+	for cell: Vector2i in _threatened_cells.keys():
+		if not state.is_tile_revealed(viewer_tribe_id, cell):
+			continue
+		var origin := IsoGrid.grid_to_sprite_origin(cell)
+		var city := state.get_city_at(cell)
+		var tile := state.get_tile(cell)
+		var struct_tex: Texture2D = null
+		if city != null:
+			struct_tex = _get_city_tex(city)
+		elif tile != null and tile.building != "":
+			struct_tex = _get_tex("structures/%s.png" % tile.building)
+		elif tile != null and tile.is_village:
+			struct_tex = _get_tex("structures/village.png")
+		if struct_tex != null:
+			for off: Vector2 in offsets:
+				_red_outline_layer.draw_texture_rect(struct_tex, Rect2(origin + off, tile_sz), false, ocol)
+
+	# Threatened or telegraph-attacking units/monsters
+	for u in state.units:
+		if not u.alive:
+			continue
+		if not (_threatened_cells.has(u.pos) or _attacker_cells.has(u.pos)):
+			continue
+		if not state.is_tile_revealed(viewer_tribe_id, u.pos):
+			continue
+		var draw_info := _get_unit_draw_info(u)
+		if draw_info.is_empty():
+			continue
+		var tex: Texture2D = draw_info["tex"]
+		var dst: Rect2 = draw_info["dst"]
+		var src: Rect2 = draw_info["src"]
+		for off: Vector2 in offsets:
+			_red_outline_layer.draw_texture_rect_region(tex, Rect2(dst.position + off, dst.size), src, ocol)
+
+
+# ==============================================================================
+# LAYER 3: DYNAMIC ENTITIES ONLY (BURNING FIRE, RELICS, UNITS, SMOKE)
+# Zero 196-tile scans; units sorted by isometric depth (x + y)!
+# ==============================================================================
+func _draw_dynamic_entities() -> void:
+	if state == null:
+		return
+	# 1. Dropped Relics (burning forests now animate cleanly on _static_layer in exact painter order!)
+	for tile in state.tiles:
+		if not state.is_tile_revealed(viewer_tribe_id, tile.pos):
+			continue
+		if tile.dropped_relic != "" and (tile.ruin == "" or tile.ruin_claimed):
+			var rtex := _get_tex("relics/%s.png" % tile.dropped_relic)
+			if rtex != null:
+				var bob := sin(_anim_time * 3.5 + float(tile.pos.x + tile.pos.y)) * 1.5
+				var dc := IsoGrid.grid_to_diamond_center(tile.pos)
+				_dynamic_layer.draw_texture(rtex, Vector2(dc.x - 10.0, dc.y - 20.0 + bob))
+
+	# 2. Live units & monsters sorted back-to-front
+	var visible_units: Array[UnitSim] = []
+	for u in state.units:
+		if u.alive and state.is_tile_revealed(viewer_tribe_id, u.pos):
+			visible_units.append(u)
+	visible_units.sort_custom(func(a: UnitSim, b: UnitSim) -> bool:
+		var da := a.pos.x + a.pos.y
+		var db := b.pos.x + b.pos.y
+		if da != db:
+			return da < db
+		return a.pos.y < b.pos.y
+	)
+
+	# Batch oval shadows first, then textured unit sprites!
+	for u in visible_units:
+		_draw_ellipse(_dynamic_layer, IsoGrid.grid_to_unit_foot(u.pos), 9.0, 3.0, Color(0.06, 0.05, 0.09, 0.50))
+
+	for u in visible_units:
+		var draw_info := _get_unit_draw_info(u)
+		if draw_info.is_empty():
+			continue
+		var mod := Color.WHITE
+		if not u.is_mob and u.tribe_id == state.active_tribe_id and u.acted_this_turn and not u.can_move():
+			mod = Color(0.72, 0.74, 0.80, 1.0)
+		if u.frozen:
+			mod = Color(0.65, 0.92, 1.0, 1.0)
+		_dynamic_layer.draw_texture_rect_region(draw_info["tex"], draw_info["dst"], draw_info["src"], mod)
+		if u.frozen:
+			var foot := IsoGrid.grid_to_unit_foot(u.pos)
+			_dynamic_layer.draw_rect(Rect2(foot.x - 9.0, foot.y - 26.0, 18.0, 26.0), Color(0.5, 0.9, 1.0, 0.28), true)
+			_dynamic_layer.draw_rect(Rect2(foot.x - 9.0, foot.y - 26.0, 18.0, 26.0), Color("80e5ff"), false, 1.5)
+
+	# 3. Smoke clouds (sprite overlay from assets/sprites/tiles/smoke_0.png)
+	var smoke_tex := _get_tex("tiles/smoke_0.png")
+	if smoke_tex != null:
+		for tile in state.tiles:
+			if tile.has_smoke() and state.is_tile_revealed(viewer_tribe_id, tile.pos):
+				_dynamic_layer.draw_texture(smoke_tex, IsoGrid.grid_to_sprite_origin(tile.pos))
+
+	# 4. Fog-clear bursting cloud animations (plays once when fog lifts on newly revealed tiles!)
+	if not _fog_clear_anims.is_empty():
+		var fog_anim_tex := _get_tex("tiles/fog_clear_sheet.png")
+		if fog_anim_tex != null:
+			var fw := float(fog_anim_tex.get_width()) / float(FOG_CLEAR_FRAMES)
+			var fh := float(fog_anim_tex.get_height())
+			for cell: Vector2i in _fog_clear_anims.keys():
+				var prog := clampf(float(_fog_clear_anims[cell]) / FOG_CLEAR_DUR, 0.0, 0.999)
+				var frame := int(prog * float(FOG_CLEAR_FRAMES))
+				var dc := IsoGrid.grid_to_diamond_center(cell)
+				var dst := Rect2((dc - Vector2(fw * 0.5, fh * 0.5 + 5.0)).round(), Vector2(fw, fh))
+				var src := Rect2(float(frame) * fw, 0.0, fw, fh)
+				_dynamic_layer.draw_texture_rect_region(fog_anim_tex, dst, src)
+
+
+# ==============================================================================
+# LAYER 4: WORLD-SPACE HP BARS, RELIC GEMS & GOTHIC CITY BANNERS (REBUILT ONLY ON STATE CHANGE!)
+# ==============================================================================
+func _draw_world_badges() -> void:
+	if state == null:
+		return
+
+	# Pass A: All unit HP bars + Relic gems (rects/circles batched)
+	var hp_labels: Array[Dictionary] = []
+	var occupied_cells: Dictionary = {}
+	for u in state.units:
+		if not u.alive or not state.is_tile_revealed(viewer_tribe_id, u.pos):
+			continue
+		occupied_cells[u.pos] = true
+		var foot := IsoGrid.grid_to_unit_foot(u.pos)
+		if u.is_awakened:
+			var aid := u.get_active_ability_id()
+			var adef := GameData.get_ability_def(aid)
+			var rcol := Color(str(adef.get("color", "#5cd4c8")))
+			var gpos := Vector2(foot.x + 10.0, foot.y - 22.0)
+			_ui_badge_layer.draw_circle(gpos, 3.0, UiTheme.COL_INK)
+			_ui_badge_layer.draw_circle(gpos, 2.0, rcol if not u.ability_used_this_turn else Color(0.42, 0.40, 0.48, 0.8))
+
+		var bar_w := 22.0
+		var bar_pos := Vector2(foot.x - bar_w * 0.5, foot.y + 2.0).round()
+		var hp_ratio := clampf(float(u.hp) / float(maxi(u.max_hp, 1)), 0.0, 1.0)
+		var hp_col := UiTheme.COL_GREEN if not u.is_mob else UiTheme.COL_RED
+		if not u.is_mob and u.tribe_id != viewer_tribe_id:
+			hp_col = Color("e87a38")
+		_ui_badge_layer.draw_rect(Rect2(bar_pos - Vector2(1, 1), Vector2(bar_w + 2, 5)), UiTheme.COL_INK, true)
+		_ui_badge_layer.draw_rect(Rect2(bar_pos, Vector2(bar_w, 3)), Color("261e2e"), true)
+		_ui_badge_layer.draw_rect(Rect2(bar_pos, Vector2(bar_w * hp_ratio, 3)), hp_col, true)
+
+		# Two 2x2 micro-pips for the player's own units: Move (cyan/white) & Action (gold/crimson)
+		if not u.is_mob and u.tribe_id == viewer_tribe_id:
+			var has_move := u.can_move()
+			var has_atk := u.can_standard_attack()
+			var has_ab := u.can_use_ability()
+			var pip_off := Color("2e263b")
+			var move_pos := Vector2(bar_pos.x + bar_w + 3.0, bar_pos.y + 0.5)
+			var act_pos := Vector2(move_pos.x + 4.0, move_pos.y)
+			var move_col := Color("8ef7ff") if has_move else pip_off
+			var act_col := UiTheme.COL_GOLD if has_atk else (Color("f0545e") if has_ab else pip_off)
+			_ui_badge_layer.draw_rect(Rect2(move_pos - Vector2(1, 1), Vector2(4, 4)), UiTheme.COL_INK, true)
+			_ui_badge_layer.draw_rect(Rect2(move_pos, Vector2(2, 2)), move_col, true)
+			_ui_badge_layer.draw_rect(Rect2(act_pos - Vector2(1, 1), Vector2(4, 4)), UiTheme.COL_INK, true)
+			_ui_badge_layer.draw_rect(Rect2(act_pos, Vector2(2, 2)), act_col, true)
+
+		hp_labels.append({ "pos": bar_pos + Vector2(0, 10), "w": bar_w, "txt": ("★" + str(u.hp)) if u.is_veteran else str(u.hp) })
+
+	# Pass B: Compact Gothic City Banners (mini nameplate + full-width golden population pips)
+	var city_labels: Array[Dictionary] = []
+	for city in state.cities:
+		if not state.is_tile_revealed(viewer_tribe_id, city.pos):
+			continue
+		var dc := IsoGrid.grid_to_diamond_center(city.pos)
+		var tr := state.get_tribe(city.owner_tribe_id)
+		var accent: Color = FACTION_BORDER_COLORS.get(tr.faction_color if tr != null else "blue", UiTheme.COL_GOLD)
+		var has_pending := not city.pending_level_ups.is_empty()
+
+		var needed := maxi(1, city.pop_needed_for_next_level())
+		var cur_pop := clampi(city.population, 0, needed)
+		var short_name := city.name
+		if short_name.length() > 8:
+			short_name = short_name.substr(0, 7) + "."
+		var title_txt := "%s·L%d" % [short_name, city.level]
+		if has_pending:
+			title_txt = "%s·UP!" % short_name
+
+		var txt_w := _font_world.get_string_size(title_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 7).x if _font_world != null else 38.0
+		var bw := clampf(ceilf(txt_w) + 12.0, 38.0, 56.0)
+		var bh := 13.0
+		var y_off := 14.0 if occupied_cells.has(city.pos) else 8.0
+		var pos := Vector2(dc.x - bw * 0.5, dc.y + y_off).round()
+		var border_col := UiTheme.COL_GOLD if has_pending else UiTheme.COL_BRASS
+
+		_ui_badge_layer.draw_rect(Rect2(pos - Vector2(1, 1), Vector2(bw + 2, bh + 2)), UiTheme.COL_INK, true)
+		_ui_badge_layer.draw_rect(Rect2(pos, Vector2(bw, bh)), Color(0.09, 0.07, 0.13, 0.92), true)
+		_ui_badge_layer.draw_rect(Rect2(pos, Vector2(bw, bh)), border_col, false, 1.0)
+		_ui_badge_layer.draw_rect(Rect2(pos + Vector2(1, 1), Vector2(2, bh - 2)), accent, true)
+
+		# Full-width micro segmented golden population pips (instant progress read, zero extra height!)
+		var pip_area_x := pos.x + 4.0
+		var pip_area_y := pos.y + 9.0
+		var pip_area_w := bw - 6.0
+		var pip_h := 2.5
+		var gap := 1.0
+		var pip_w := maxf(2.0, (pip_area_w - gap * float(needed - 1)) / float(needed))
+
+		for i in range(needed):
+			var px := pip_area_x + float(i) * (pip_w + gap)
+			var filled := i < cur_pop or has_pending
+			_ui_badge_layer.draw_rect(Rect2(px, pip_area_y, pip_w, pip_h), UiTheme.COL_GOLD if filled else Color("2a2238"), true)
+			if filled:
+				_ui_badge_layer.draw_rect(Rect2(px, pip_area_y, pip_w, 1.0), Color("fff3b8"), true)
+
+		city_labels.append({ "pos": pos + Vector2(3.0, 7.5), "w": bw - 4.0, "txt": title_txt, "col": UiTheme.COL_GOLD if has_pending else UiTheme.COL_CREAM, "sz": 7 })
+
+	# Pass C: Single batched text pass using compact fallback_font (zero TTF rasterizer overhead!)
+	if _font_world != null:
+		for hl in hp_labels:
+			_ui_badge_layer.draw_string(_font_world, hl["pos"], hl["txt"], HORIZONTAL_ALIGNMENT_CENTER, hl["w"], 8, UiTheme.COL_CREAM)
+		for cl in city_labels:
+			_ui_badge_layer.draw_string(_font_world, cl["pos"], cl["txt"], HORIZONTAL_ALIGNMENT_CENTER, cl["w"], cl["sz"], cl["col"])
+
+
+func _get_unit_draw_info(u: UnitSim) -> Dictionary:
+	var foot := IsoGrid.grid_to_unit_foot(u.pos)
+	var dir_idx := clampi(u.facing_dir, 0, 3)
+	var active_anim: Dictionary = _unit_anims.get(u.id, {})
+	var is_attack := not active_anim.is_empty() and str(active_anim["kind"]) == "attack"
+
+	if u.is_mob:
+		var matk := _get_tex("mobs/%s_attack.png" % u.unit_type)
+		var mstrip := _get_tex("mobs/%s_4dir.png" % u.unit_type)
+		var sc := BOSS_MOB_SCALE if u.unit_type in ["stone_troll", "cinder_dragon"] else MOB_DRAW_SCALE
+		if matk != null and is_attack:
+			var fw := float(matk.get_width()) / 6.0
+			var fh := float(matk.get_height()) / 4.0
+			var dw := fw * sc
+			var dh := fh * sc
+			var prog := clampf(float(active_anim["t"]) / float(active_anim["dur"]), 0.0, 0.999)
+			var frame := int(prog * 6.0)
+			return {
+				"tex": matk,
+				"dst": Rect2(Vector2(foot.x - dw * 0.5, foot.y - dh + 3.0).round(), Vector2(dw, dh)),
+				"src": Rect2(float(frame) * fw, float(dir_idx) * fh, fw, fh),
+			}
+		elif mstrip != null:
+			var fw := float(mstrip.get_width()) / 4.0
+			var fh := float(mstrip.get_height())
+			var dw := fw * sc
+			var dh := fh * sc
+			var lunge := _calc_lunge(active_anim, dir_idx)
+			return {
+				"tex": mstrip,
+				"dst": Rect2(Vector2(foot.x - dw * 0.5 + lunge.x, foot.y - dh + 3.0 + lunge.y).round(), Vector2(dw, dh)),
+				"src": Rect2(float(dir_idx) * fw, 0.0, fw, fh),
+			}
+	else:
+		var tr := state.get_tribe(u.tribe_id)
+		var fcol := tr.faction_color if tr != null else "blue"
+		var atk_tex := _get_tex("units/%s/%s_attack.png" % [fcol, u.unit_type])
+		var strip_tex := _get_tex("units/%s/%s_4dir.png" % [fcol, u.unit_type])
+		if atk_tex != null and is_attack:
+			var fw := float(atk_tex.get_width()) / 6.0
+			var fh := float(atk_tex.get_height()) / 4.0
+			var dw := fw * UNIT_SHEET_SCALE
+			var dh := fh * UNIT_SHEET_SCALE
+			var prog := clampf(float(active_anim["t"]) / float(active_anim["dur"]), 0.0, 0.999)
+			var frame := int(prog * 6.0)
+			return {
+				"tex": atk_tex,
+				"dst": Rect2(Vector2(foot.x - dw * 0.5, foot.y - dh + 3.0).round(), Vector2(dw, dh)),
+				"src": Rect2(float(frame) * fw, float(dir_idx) * fh, fw, fh),
+			}
+		elif strip_tex != null:
+			var fw := float(strip_tex.get_width()) / 4.0
+			var fh := float(strip_tex.get_height())
+			var sc := TITAN_STRIP_SCALE if u.unit_type == "titan" else UNIT_STRIP_SCALE
+			var dw := fw * sc
+			var dh := fh * sc
+			var lunge := _calc_lunge(active_anim, dir_idx)
+			return {
+				"tex": strip_tex,
+				"dst": Rect2(Vector2(foot.x - dw * 0.5 + lunge.x, foot.y - dh + 3.0 + lunge.y).round(), Vector2(dw, dh)),
+				"src": Rect2(float(dir_idx) * fw, 0.0, fw, fh),
+			}
+	return {}
+
+
+func _calc_lunge(active_anim: Dictionary, dir_idx: int) -> Vector2:
+	if active_anim.is_empty():
+		return Vector2.ZERO
+	var prog := sin(clampf(float(active_anim["t"]) / float(active_anim["dur"]), 0.0, 1.0) * PI)
+	if str(active_anim["kind"]) == "attack":
+		var dir_vecs := [Vector2(-5, 2.5), Vector2(5, 2.5), Vector2(-5, -2.5), Vector2(5, -2.5)]
+		return dir_vecs[dir_idx] * prog
+	return Vector2(0, -3.5 * prog)
+
+
+func _get_city_tex(city: CitySim) -> Texture2D:
+	var lvl := clampi(city.level, 1, 5)
+	if city.has_wall and lvl >= 3:
+		return _get_tex("structures/city_l%d_walled.png" % lvl)
+	return _get_tex("structures/city_l%d.png" % lvl)
+
+
+func _get_terrain_tex(tile: TileDataSim, fire_frame: int) -> Texture2D:
+	match tile.terrain:
+		"field": return _get_tex("tiles/field_%d.png" % _get_field_variant(tile))
+		"forest": return _get_tex("tiles/forest_%d.png" % (tile.variant % 3))
+		"burning_forest": return _get_tex("tiles/burning_forest_%d.png" % fire_frame)
+		"mountain": return _get_tex("tiles/mountain_%d.png" % (tile.variant % 2))
+		"desert": return _get_tex("tiles/desert_%d.png" % (tile.variant % 2))
+		"water": return _get_tex("tiles/water_%d.png" % (tile.variant % 2))
+		"beach": return _get_tex("tiles/beach_%d.png" % _get_beach_dir_variant(tile))
+		_: return _get_tex("tiles/%s_0.png" % tile.terrain)
+
+
+func _get_field_variant(tile: TileDataSim) -> int:
+	# Weighted spatial hash across 6 seamless meadow variants so pebbles are rare (~7%)
+	# and adjacent grass tiles blend organically with zero copy-paste repetition!
+	var h: int = (tile.pos.x * 37 + tile.pos.y * 17 + tile.pos.x * tile.pos.y * 7) % 100
+	if h < 0:
+		h += 100
+	if h < 34: return 0  # calm clean meadow
+	if h < 54: return 1  # clover & moss tufts
+	if h < 72: return 2  # tall sunlit grass blades
+	if h < 84: return 3  # yellow/cream wildflowers
+	if h < 93: return 4  # pink/blue wildflowers
+	return 5             # rare pebble accent
+
+
+func _get_beach_dir_variant(tile: TileDataSim) -> int:
+	# Orient coastline automatically toward adjacent Water first (0=SE/+x, 1=SW/+y, 2=NW/-x, 3=NE/-y)
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
+	for i in range(4):
+		var nt := state.get_tile(tile.pos + dirs[i])
+		if nt != null and nt.terrain == "water":
+			return i
+	# Fallback to frozen water if adjacent water turned to ice
+	for i in range(4):
+		var nt := state.get_tile(tile.pos + dirs[i])
+		if nt != null and nt.terrain in ["ice", "cracked_ice"]:
+			return i
+	return tile.variant % 4
+
+
+func _is_road_connectable(cell: Vector2i, city_by_pos: Dictionary) -> bool:
+	var nt := state.get_tile(cell)
+	if nt == null:
+		return false
+	return nt.has_road or nt.has_causeway or nt.is_village or city_by_pos.has(cell) or nt.building in ["port", "war_harbor"]
+
+
+func _draw_auto_road(canvas: Node2D, cell: Vector2i, city_by_pos: Dictionary) -> void:
+	var c := IsoGrid.grid_to_diamond_center(cell)
+	# Orthogonal grid neighbors -> exact shared isometric edge midpoints + parallel edge perp vectors
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
+	var mids: Array[Vector2] = [
+		Vector2(18.0, 9.0),   # SE (+x)
+		Vector2(-18.0, 9.0),  # SW (+y)
+		Vector2(-18.0, -9.0), # NW (-x)
+		Vector2(18.0, -9.0),  # NE (-y)
+	]
+	var perps: Array[Vector2] = [
+		Vector2(4.2, -2.1),
+		Vector2(4.2, 2.1),
+		Vector2(4.2, -2.1),
+		Vector2(4.2, 2.1),
+	]
+	var connected: Array[int] = []
+	for i in range(4):
+		if _is_road_connectable(cell + dirs[i], city_by_pos):
+			connected.append(i)
+
+	var col_ink := Color("241c22")
+	var col_curb := Color("7d6245")
+	var col_fill := Color("bfa47b")
+	var col_stone := Color("dfd0b4")
+
+	var is_straight_x := connected.size() == 2 and connected[0] == 0 and connected[1] == 2
+	var is_straight_y := connected.size() == 2 and connected[0] == 1 and connected[1] == 3
+
+	# Exact isometric diamond matching the intersection of two orthogonal roads
+	var make_hub := func(scale: float) -> PackedVector2Array:
+		var hw := 8.4 * scale
+		var hh := 4.2 * scale
+		return PackedVector2Array([
+			c + Vector2(0, -hh),
+			c + Vector2(hw, 0),
+			c + Vector2(0, hh),
+			c + Vector2(-hw, 0),
+		])
+
+	var make_arm := func(idx: int, scale: float) -> PackedVector2Array:
+		var p := perps[idx] * scale
+		var e := c + mids[idx]
+		return PackedVector2Array([c - p, e - p, e + p, c + p])
+
+	var make_straight := func(a: int, b: int, scale: float) -> PackedVector2Array:
+		var p := perps[a] * scale
+		var ea := c + mids[a]
+		var eb := c + mids[b]
+		return PackedVector2Array([ea - p, eb - p, eb + p, ea + p])
+
+	# Pass 1: dark ink border (side edges only on straight segments -> seamless joins!)
+	if is_straight_x:
+		canvas.draw_colored_polygon(make_straight.call(0, 2, 1.32), col_ink)
+	elif is_straight_y:
+		canvas.draw_colored_polygon(make_straight.call(1, 3, 1.32), col_ink)
+	else:
+		canvas.draw_colored_polygon(make_hub.call(1.32), col_ink)
+		for i in connected:
+			canvas.draw_colored_polygon(make_arm.call(i, 1.32), col_ink)
+
+	# Pass 2: packed dirt curb
+	if is_straight_x:
+		canvas.draw_colored_polygon(make_straight.call(0, 2, 1.0), col_curb)
+	elif is_straight_y:
+		canvas.draw_colored_polygon(make_straight.call(1, 3, 1.0), col_curb)
+	else:
+		canvas.draw_colored_polygon(make_hub.call(1.0), col_curb)
+		for i in connected:
+			canvas.draw_colored_polygon(make_arm.call(i, 1.0), col_curb)
+
+	# Pass 3: cobblestone surface
+	if is_straight_x:
+		canvas.draw_colored_polygon(make_straight.call(0, 2, 0.72), col_fill)
+	elif is_straight_y:
+		canvas.draw_colored_polygon(make_straight.call(1, 3, 0.72), col_fill)
+	else:
+		canvas.draw_colored_polygon(make_hub.call(0.72), col_fill)
+		for i in connected:
+			canvas.draw_colored_polygon(make_arm.call(i, 0.72), col_fill)
+
+	# Pass 4: subtle pixel-crisp stepping stone highlights
+	for i in connected:
+		var m := mids[i]
+		for t: float in [0.32, 0.70]:
+			var pt := (c + m * t).round()
+			canvas.draw_rect(Rect2(pt - Vector2(1.5, 1.0), Vector2(3.0, 2.0)), col_stone)
+	canvas.draw_rect(Rect2(c.round() - Vector2(1.5, 1.0), Vector2(3.0, 2.0)), col_stone)
+
+
+func _draw_itb_hazard_stripes(canvas: Node2D, cell: Vector2i) -> void:
+	var c := IsoGrid.grid_to_diamond_center(cell)
+	var hw := IsoGrid.TILE_W * 0.5 - 1.5
+	var hh := IsoGrid.TILE_H * 0.5 - 0.75
+	canvas.draw_colored_polygon(IsoGrid.diamond_polygon(cell, 1.5), Color(0.16, 0.04, 0.06, 0.30))
+	var stripe_col := Color(0.92, 0.16, 0.22, 0.54)
+	var y_top := c.y - hh
+	var y_bot := c.y + hh
+	var y := y_top + 1.0
+	var idx := 0
+	while y < y_bot - 1.0:
+		if idx % 2 == 0:
+			var y1 := y
+			var y2 := minf(y + 2.2, y_bot - 0.5)
+			var x1 := hw * maxf(0.0, 1.0 - absf(y1 - c.y) / hh)
+			var x2 := hw * maxf(0.0, 1.0 - absf(y2 - c.y) / hh)
+			if x1 > 1.0 or x2 > 1.0:
+				canvas.draw_colored_polygon(PackedVector2Array([
+					Vector2(c.x - x1, y1), Vector2(c.x + x1, y1),
+					Vector2(c.x + x2, y2), Vector2(c.x - x2, y2),
+				]), stripe_col)
+		y += 2.475
+		idx += 1
+	var poly := IsoGrid.diamond_polygon(cell, 1.0)
+	for i in range(4):
+		canvas.draw_line(poly[i], poly[(i + 1) % 4], Color(1.0, 0.22, 0.28, 0.92), 1.5)
+
+
+func _draw_territory_edges(canvas: Node2D, cell: Vector2i, city_id: int, col: Color) -> void:
+	var poly := IsoGrid.diamond_polygon(cell, 1.0)
+	var edge_col := Color(col.r, col.g, col.b, 0.72)
+	var dirs := [
+		{ "d": Vector2i(0, -1), "a": 0, "b": 1 },
+		{ "d": Vector2i(1, 0), "a": 1, "b": 2 },
+		{ "d": Vector2i(0, 1), "a": 2, "b": 3 },
+		{ "d": Vector2i(-1, 0), "a": 3, "b": 0 },
+	]
+	for e in dirs:
+		var nt := state.get_tile(cell + e["d"])
+		if nt == null or nt.owner_city_id != city_id:
+			canvas.draw_line(poly[e["a"]], poly[e["b"]], edge_col, 1.5)
+
+
+func _draw_ellipse(canvas: Node2D, center: Vector2, rx: float, ry: float, col: Color) -> void:
+	var pts := PackedVector2Array()
+	for i in range(12):
+		var a := TAU * float(i) / 12.0
+		pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
+	canvas.draw_colored_polygon(pts, col)

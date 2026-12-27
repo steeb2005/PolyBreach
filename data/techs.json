@@ -1,0 +1,34 @@
+{
+  "branches": ["climbing", "fishing", "hunting", "organization", "riding"],
+  "techs": {
+    "climbing": { "id": "climbing", "name": "Climbing", "branch": "climbing", "tier": 1, "prereq": "", "desc": "Traverse Mountains (+1.5x DEF), reveal Ore." },
+    "mining": { "id": "mining", "name": "Mining", "branch": "climbing", "tier": 2, "prereq": "climbing", "desc": "Build Mines on Ore Mountains (+2 Pop)." },
+    "smithery": { "id": "smithery", "name": "Smithery", "branch": "climbing", "tier": 3, "prereq": "mining", "desc": "Unlock Swordsman, Forge, and +1 Bump resist." },
+    "meditation": { "id": "meditation", "name": "Meditation", "branch": "climbing", "tier": 2, "prereq": "climbing", "desc": "Unlock Watchpost & Brace defense bonus." },
+    "philosophy": { "id": "philosophy", "name": "Philosophy", "branch": "climbing", "tier": 3, "prereq": "meditation", "desc": "Unlock Mystic & Literacy (-33% Tech costs)." },
+
+    "fishing": { "id": "fishing", "name": "Fishing", "branch": "fishing", "tier": 1, "prereq": "", "desc": "Harvest Fish, build Ports & embark Rafts." },
+    "sailing": { "id": "sailing", "name": "Sailing", "branch": "fishing", "tier": 2, "prereq": "fishing", "desc": "Cross Water & Ocean; Push-Scout Ships." },
+    "navigation": { "id": "navigation", "name": "Navigation", "branch": "fishing", "tier": 3, "prereq": "sailing", "desc": "Unlock War Harbor & Shock Bombers." },
+    "ramming": { "id": "ramming", "name": "Ramming", "branch": "fishing", "tier": 2, "prereq": "fishing", "desc": "Naval Rammer wake push bonus." },
+    "aquatism": { "id": "aquatism", "name": "Aquatism", "branch": "fishing", "tier": 3, "prereq": "ramming", "desc": "Water DEF x1.5 and flood immunity." },
+
+    "hunting": { "id": "hunting", "name": "Hunting", "branch": "hunting", "tier": 1, "prereq": "", "desc": "Harvest Animals & gain Forest DEF x1.5." },
+    "archery": { "id": "archery", "name": "Archery", "branch": "hunting", "tier": 2, "prereq": "hunting", "desc": "Unlock Archer & Forest cover mastery." },
+    "spiritualism": { "id": "spiritualism", "name": "Spiritualism", "branch": "hunting", "tier": 3, "prereq": "archery", "desc": "Grow Forest on Field/Ash & Extinguish Fire." },
+    "forestry": { "id": "forestry", "name": "Forestry", "branch": "hunting", "tier": 2, "prereq": "hunting", "desc": "Build Lumber Huts & Clear Forest (+2 Stars)." },
+    "mathematics": { "id": "mathematics", "name": "Mathematics", "branch": "hunting", "tier": 3, "prereq": "forestry", "desc": "Unlock Mortar & Fireproof Sawmill." },
+
+    "organization": { "id": "organization", "name": "Organization", "branch": "organization", "tier": 1, "prereq": "", "desc": "Harvest Fruit & spot fertile Crops." },
+    "farming": { "id": "farming", "name": "Farming", "branch": "organization", "tier": 2, "prereq": "organization", "desc": "Build Farms (+2 Pop) & Firebreak Trenches." },
+    "construction": { "id": "construction", "name": "Construction", "branch": "organization", "tier": 3, "prereq": "farming", "desc": "Build Windmills, Oil Moats & Burn Forest." },
+    "strategy": { "id": "strategy", "name": "Strategy", "branch": "organization", "tier": 2, "prereq": "organization", "desc": "Unlock Defender & Shield Brace." },
+    "diplomacy": { "id": "diplomacy", "name": "Diplomacy", "branch": "organization", "tier": 3, "prereq": "strategy", "desc": "Unlock Reliquary & Grand Shrine." },
+
+    "riding": { "id": "riding", "name": "Riding", "branch": "riding", "tier": 1, "prereq": "", "desc": "Unlock fast Rider (Dash + Escape)." },
+    "roads": { "id": "roads", "name": "Roads", "branch": "riding", "tier": 2, "prereq": "riding", "desc": "Build Roads & Bridges (Trade links +1 Star/city)." },
+    "trade": { "id": "trade", "name": "Trade", "branch": "riding", "tier": 3, "prereq": "roads", "desc": "Build Markets & Grand Exchange (-2 Star Relic upgrades)." },
+    "free_spirit": { "id": "free_spirit", "name": "Free Spirit", "branch": "riding", "tier": 2, "prereq": "riding", "desc": "Disband units for Stars & unlock Overwatch Tower." },
+    "chivalry": { "id": "chivalry", "name": "Chivalry", "branch": "riding", "tier": 3, "prereq": "free_spirit", "desc": "Build Stone Causeways & Destroy hostile tiles." }
+  }
+}

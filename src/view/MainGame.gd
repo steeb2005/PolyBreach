@@ -1,0 +1,662 @@
+class_name MainGame
+extends Node2D
+
+static var pending_config: Dictionary = {
+	"mode": "domination",
+	"grid_size": 14,
+	"seed": 1337,
+	"hotseat": false,
+	"num_tribes": 2,
+}
+
+var state: GameState = null
+var undo_mgr: UndoManager = UndoManager.new()
+
+var board_view: BoardView
+var overlay_view: OverlayView
+var vfx_layer: VfxLayer
+var cam: CameraController
+
+var hud_layer: CanvasLayer
+var house_plaque_lbl: Label
+var stars_plaque_lbl: Label
+var relics_plaque_lbl: Label
+var score_plaque_lbl: Label
+var banner_lbl: Label
+var log_lbl: Label
+var undo_btn: Button
+var end_turn_btn: Button
+var selection_panel: SelectionPanel
+var tech_modal: TechTreeModal
+var city_modal: CityLevelModal
+var victory_modal: VictoryModal
+var debug_menu: DebugMenu
+
+var selected_cell: Vector2i = Vector2i(-1, -1)
+var selected_unit_id: int = -1
+var action_mode: String = "normal" # normal | ability
+var _log_lines: Array[String] = []
+var _banner_timer: float = 0.0
+var _right_click_start: Vector2 = Vector2.ZERO
+
+
+func _ready() -> void:
+	GameData.ensure_loaded()
+	_build_scene_tree()
+	_start_match(pending_config)
+
+
+func _build_scene_tree() -> void:
+	board_view = BoardView.new()
+	add_child(board_view)
+
+	overlay_view = OverlayView.new()
+	add_child(overlay_view)
+
+	vfx_layer = VfxLayer.new()
+	add_child(vfx_layer)
+
+	cam = CameraController.new()
+	add_child(cam)
+	cam.make_current()
+
+	hud_layer = CanvasLayer.new()
+	add_child(hud_layer)
+
+	var root_ui := Control.new()
+	root_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root_ui.theme = UiTheme.get_gothic_theme()
+	hud_layer.add_child(root_ui)
+
+	# --- Gothic Carved-Stone & Brass Top HUD Bar ---
+	var top_bar := PanelContainer.new()
+	top_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top_bar.custom_minimum_size = Vector2(0, 50)
+	top_bar.add_theme_stylebox_override("panel", UiTheme.panel_box(UiTheme.COL_BG, UiTheme.COL_BRASS, 0, 2))
+	root_ui.add_child(top_bar)
+
+	var top_row := HBoxContainer.new()
+	top_row.add_theme_constant_override("separation", 8)
+	top_bar.add_child(top_row)
+
+	house_plaque_lbl = _make_hud_plaque(top_row, UiTheme.COL_CREAM, UiTheme.COL_BRASS)
+	stars_plaque_lbl = _make_hud_plaque(top_row, UiTheme.COL_GOLD, UiTheme.COL_GOLD)
+	relics_plaque_lbl = _make_hud_plaque(top_row, UiTheme.COL_CYAN, UiTheme.COL_BRASS_DARK)
+	score_plaque_lbl = _make_hud_plaque(top_row, UiTheme.COL_CREAM, UiTheme.COL_BRASS_DARK)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_row.add_child(spacer)
+
+	var tech_btn := Button.new()
+	tech_btn.text = "❖ Grimoire [T]"
+	UiTheme.style_button(tech_btn, Color("29203d"), Color("3d2f5c"), UiTheme.COL_GOLD, UiTheme.COL_BRASS)
+	tech_btn.pressed.connect(_open_tech_tree)
+	top_row.add_child(tech_btn)
+
+	undo_btn = Button.new()
+	undo_btn.text = "↶ Undo [Z]"
+	UiTheme.style_button(undo_btn, UiTheme.COL_PANEL_ALT, UiTheme.COL_STONE_HOVER, UiTheme.COL_CYAN, UiTheme.COL_BRASS_DARK)
+	undo_btn.pressed.connect(_do_undo)
+	top_row.add_child(undo_btn)
+
+	var next_btn := Button.new()
+	next_btn.text = "Next [Tab]"
+	UiTheme.style_button(next_btn, UiTheme.COL_PANEL_ALT, UiTheme.COL_STONE_HOVER, UiTheme.COL_CREAM, UiTheme.COL_BRASS_DARK)
+	next_btn.pressed.connect(_cycle_ready_unit)
+	top_row.add_child(next_btn)
+
+	var dbg_btn := Button.new()
+	dbg_btn.text = "✦ Debug [F1]"
+	UiTheme.style_button(dbg_btn, Color("1d2d36"), Color("2b4352"), UiTheme.COL_CYAN, UiTheme.COL_BRASS_DARK)
+	dbg_btn.pressed.connect(_toggle_debug_menu)
+	top_row.add_child(dbg_btn)
+
+	end_turn_btn = Button.new()
+	end_turn_btn.text = "⚔ END TURN [Space]"
+	UiTheme.style_button(end_turn_btn, UiTheme.COL_CRIMSON_DARK, UiTheme.COL_CRIMSON, UiTheme.COL_GOLD, UiTheme.COL_GOLD)
+	end_turn_btn.pressed.connect(_on_end_turn)
+	top_row.add_child(end_turn_btn)
+
+	var menu_btn := Button.new()
+	menu_btn.text = "Menu"
+	UiTheme.style_button(menu_btn, UiTheme.COL_VOID, UiTheme.COL_PANEL_ALT, UiTheme.COL_MUTED, UiTheme.COL_BRASS_DARK)
+	menu_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://src/ui/MainMenu.tscn"))
+	top_row.add_child(menu_btn)
+
+	# --- Right Context Selection Panel ---
+	selection_panel = SelectionPanel.new()
+	selection_panel.anchor_left = 1.0
+	selection_panel.anchor_right = 1.0
+	selection_panel.anchor_top = 0.0
+	selection_panel.anchor_bottom = 1.0
+	selection_panel.offset_left = -330
+	selection_panel.offset_right = -8
+	selection_panel.offset_top = 56
+	selection_panel.offset_bottom = -10
+	selection_panel.action_requested.connect(_on_panel_action)
+	root_ui.add_child(selection_panel)
+
+	# --- Left Docked Cheat / Debug Sandbox Menu [F1] ---
+	debug_menu = DebugMenu.new()
+	debug_menu.anchor_left = 0.0
+	debug_menu.anchor_right = 0.0
+	debug_menu.anchor_top = 0.0
+	debug_menu.anchor_bottom = 1.0
+	debug_menu.offset_left = 8
+	debug_menu.offset_right = 378
+	debug_menu.offset_top = 56
+	debug_menu.offset_bottom = -132
+	debug_menu.state_changed.connect(_on_debug_state_changed)
+	root_ui.add_child(debug_menu)
+
+	# --- Bottom-Left Gothic Chronicle Log ---
+	var log_panel := PanelContainer.new()
+	log_panel.anchor_left = 0.0
+	log_panel.anchor_top = 1.0
+	log_panel.anchor_bottom = 1.0
+	log_panel.offset_left = 10
+	log_panel.offset_right = 450
+	log_panel.offset_top = -126
+	log_panel.offset_bottom = -10
+	log_panel.add_theme_stylebox_override("panel", UiTheme.panel_box(Color(0.08, 0.06, 0.11, 0.90), UiTheme.COL_BRASS_DARK, 3, 2))
+	log_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root_ui.add_child(log_panel)
+
+	var log_v := VBoxContainer.new()
+	log_v.add_theme_constant_override("separation", 3)
+	log_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	log_panel.add_child(log_v)
+
+	var log_hdr := Label.new()
+	log_hdr.text = "❖ CHRONICLE ❖"
+	UiTheme.style_section_header(log_hdr, 10, UiTheme.COL_BRASS)
+	log_hdr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	log_v.add_child(log_hdr)
+
+	log_lbl = Label.new()
+	log_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
+	log_lbl.add_theme_color_override("font_color", UiTheme.COL_CREAM)
+	log_lbl.add_theme_font_size_override("font_size", 11)
+	log_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	log_v.add_child(log_lbl)
+
+	# --- Gothic Turn / Phase Banner ---
+	banner_lbl = Label.new()
+	banner_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	banner_lbl.offset_top = 60
+	banner_lbl.offset_left = -300
+	banner_lbl.offset_right = 300
+	banner_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiTheme.style_gothic_title(banner_lbl, 26, UiTheme.COL_GOLD)
+	banner_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root_ui.add_child(banner_lbl)
+
+	# --- Centered Modals ---
+	var center_holder := CenterContainer.new()
+	center_holder.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root_ui.add_child(center_holder)
+
+	tech_modal = TechTreeModal.new()
+	tech_modal.tech_selected.connect(_on_tech_selected)
+	center_holder.add_child(tech_modal)
+
+	city_modal = CityLevelModal.new()
+	city_modal.choice_made.connect(_on_city_level_choice)
+	center_holder.add_child(city_modal)
+
+	victory_modal = VictoryModal.new()
+	victory_modal.rematch_pressed.connect(func() -> void: _start_match(pending_config))
+	victory_modal.menu_pressed.connect(func() -> void: get_tree().change_scene_to_file("res://src/ui/MainMenu.tscn"))
+	center_holder.add_child(victory_modal)
+
+
+func _start_match(cfg: Dictionary) -> void:
+	undo_mgr.clear()
+	_log_lines.clear()
+	selected_cell = Vector2i(-1, -1)
+	selected_unit_id = -1
+	action_mode = "normal"
+	tech_modal.visible = false
+	city_modal.visible = false
+	victory_modal.visible = false
+
+	var mode := str(cfg.get("mode", "domination"))
+	if mode == "debug_gallery":
+		state = ScenarioFactory.create_debug_gallery()
+		_add_log("TEMP DEBUG ART GALLERY: Rows 0–3 = 2×2 Tiles/Hazards/Fog | Rows 5–9 = All 31 Structures & 6 Relics")
+		_add_log("Row 11 = All 9 Units + Factions | Row 13 = All 6 Fantasy Monsters + Telegraphs. WASD/Right-Drag to pan, Wheel to zoom!")
+		_show_banner("TEMP DEBUG — FULL ART GALLERY MAP")
+	elif mode == "turn6_demo":
+		state = ScenarioFactory.create_turn6_showcase()
+		_add_log("TURN 6 SHOWCASE: 1) Click Ore Mountain (2,2) to build Mine → Level 3 City Wall!")
+		_add_log("2) Select Mortar (2,4) → Shock Shell on (5,4) to redirect Dire Boar A & push Dire Boar B into Forest!")
+		_add_log("3) Select Archer (4,5) → Ember Arrow on Dire Boar B (5,6) to ignite Forest! 4) Warrior → Ruin (3,6)!")
+		_show_banner("TURN 6 TACTICAL SHOWCASE — SAVE THE SAWMILL!")
+	else:
+		var gsize := int(cfg.get("grid_size", 14))
+		var seed_val := int(cfg.get("seed", 1337))
+		var hotseat := bool(cfg.get("hotseat", false))
+		var ntribes := int(cfg.get("num_tribes", 2))
+		state = MapGenerator.generate_match(gsize, mode, seed_val, hotseat, ntribes)
+		var ev: Array[SimEvent] = []
+		TurnManager.start_tribe_turn(state, 0, ev)
+		_add_log("Match started (%dx%d %s, Seed %d)." % [gsize, gsize, mode.capitalize(), seed_val])
+		_show_banner("TURN 1 — %s" % state.get_tribe(0).name.to_upper())
+
+	board_view.state = state
+	board_view.viewer_tribe_id = state.active_tribe_id
+	overlay_view.state = state
+	overlay_view.viewer_tribe_id = state.active_tribe_id
+	cam.center_on_grid(state.width, state.height)
+	if mode != "debug_gallery":
+		var first_cities := state.get_tribe_cities(state.active_tribe_id)
+		if not first_cities.is_empty():
+			cam.focus_cell(first_cities[0].pos)
+	_refresh_all()
+
+
+func _process(delta: float) -> void:
+	if _banner_timer > 0.0:
+		_banner_timer -= delta
+		if _banner_timer <= 0.0:
+			banner_lbl.text = ""
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if state == null or victory_modal.visible or city_modal.visible:
+		return
+
+	if event is InputEventKey and event.pressed and not event.echo:
+		var k := (event as InputEventKey).keycode
+		if k == KEY_ESCAPE:
+			if tech_modal.visible:
+				tech_modal.visible = false
+			elif action_mode == "ability":
+				action_mode = "normal"
+				_refresh_all()
+			else:
+				selected_cell = Vector2i(-1, -1)
+				selected_unit_id = -1
+				_refresh_all()
+			return
+		if tech_modal.visible:
+			return
+		match k:
+			KEY_F1: _toggle_debug_menu()
+			KEY_T: _open_tech_tree()
+			KEY_Z: _do_undo()
+			KEY_TAB: _cycle_ready_unit()
+			KEY_SPACE: _on_end_turn()
+			KEY_1:
+				var u := state.get_unit_by_id(selected_unit_id)
+				if u != null and u.can_use_ability():
+					action_mode = "normal" if action_mode == "ability" else "ability"
+					_refresh_all()
+		return
+
+	if tech_modal.visible:
+		return
+
+	if event is InputEventMouseMotion:
+		var world_pos := get_global_mouse_position()
+		var cell := IsoGrid.world_to_grid(world_pos)
+		if cell != overlay_view.hovered_cell:
+			overlay_view.hovered_cell = cell if state.in_bounds(cell) else Vector2i(-1, -1)
+			_update_hover_preview()
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				_right_click_start = mb.position
+			elif mb.position.distance_to(_right_click_start) < 6.0:
+				# Quick right-click cancels ability aiming
+				if action_mode == "ability":
+					action_mode = "normal"
+					_refresh_all()
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			var world_pos := get_global_mouse_position()
+			var cell := IsoGrid.world_to_grid(world_pos)
+			if state.in_bounds(cell):
+				_on_tile_clicked(cell)
+
+
+func _on_tile_clicked(cell: Vector2i) -> void:
+	if not state.is_tile_revealed(state.active_tribe_id, cell):
+		return
+
+	var sel_u := state.get_unit_by_id(selected_unit_id)
+	var ev: Array[SimEvent] = []
+
+	# 1. If aiming a 1x/turn Relic/Special Ability
+	if sel_u != null and action_mode == "ability" and overlay_view.ability_cells.has(cell):
+		if AbilityResolver.execute_ability(state, sel_u, cell, ev):
+			undo_mgr.clear() # Combat/abilities commit state
+			action_mode = "normal"
+			_handle_sim_events(ev)
+			selected_cell = sel_u.pos if sel_u.alive else cell
+			_refresh_all()
+			return
+
+	# 2. If clicking a valid Standard Attack target
+	if sel_u != null and action_mode == "normal" and overlay_view.attack_cells.has(cell):
+		if TurnManager.standard_attack(state, sel_u.id, cell, ev):
+			undo_mgr.clear()
+			_handle_sim_events(ev)
+			selected_cell = sel_u.pos if sel_u.alive else cell
+			_refresh_all()
+			return
+
+	# 3. If clicking a reachable Move tile
+	if sel_u != null and action_mode == "normal" and overlay_view.reachable_cells.has(cell):
+		var pre_snap := state.clone()
+		var res := TurnManager.move_unit(state, sel_u.id, cell, ev)
+		if res["ok"]:
+			if res["discovered"]:
+				undo_mgr.clear()
+			else:
+				undo_mgr.push_snapshot(pre_snap)
+			AudioManager.play("move")
+			_handle_sim_events(ev)
+			selected_cell = sel_u.pos
+			_refresh_all()
+			return
+
+	# 4. Otherwise select clicked tile / unit
+	AudioManager.play("click")
+	selected_cell = cell
+	action_mode = "normal"
+	var u := state.get_unit_at(cell)
+	if u != null and u.alive and not u.is_mob and u.tribe_id == state.active_tribe_id:
+		selected_unit_id = u.id
+	else:
+		selected_unit_id = -1
+	_refresh_all()
+
+
+func _update_hover_preview() -> void:
+	overlay_view.preview_data = {}
+	var hc := overlay_view.hovered_cell
+	var sel_u := state.get_unit_by_id(selected_unit_id)
+	if sel_u == null or not state.in_bounds(hc):
+		return
+	if action_mode == "ability" and overlay_view.ability_cells.has(hc):
+		overlay_view.preview_data = PreviewEngine.preview_ability(state, sel_u.id, hc)
+	elif action_mode == "normal" and overlay_view.attack_cells.has(hc):
+		overlay_view.preview_data = PreviewEngine.preview_standard_attack(state, sel_u.id, hc)
+	overlay_view.queue_redraw()
+
+
+func _on_panel_action(action: String, payload: Dictionary) -> void:
+	var ev: Array[SimEvent] = []
+	var tr_id := state.active_tribe_id
+	match action:
+		"toggle_ability":
+			var uid := int(payload.get("unit_id", -1))
+			selected_unit_id = uid
+			action_mode = "normal" if action_mode == "ability" else "ability"
+			AudioManager.play("click")
+		"claim":
+			if TurnManager.claim_ruin_or_capture(state, int(payload["unit_id"]), ev):
+				undo_mgr.clear()
+				_handle_sim_events(ev)
+		"recover":
+			if TurnManager.recover_or_heal_unit(state, int(payload["unit_id"]), ev):
+				undo_mgr.clear()
+				_handle_sim_events(ev)
+		"awaken_reliquary":
+			if EconomySystem.awaken_unit_at_reliquary(state, int(payload["unit_id"]), ev):
+				undo_mgr.clear()
+				_handle_sim_events(ev)
+		"buy_upgrade":
+			if EconomySystem.buy_unit_upgrade(state, int(payload["unit_id"]), str(payload["branch"]), ev):
+				undo_mgr.clear()
+				AudioManager.play("coin")
+				_handle_sim_events(ev)
+		"harvest":
+			if EconomySystem.harvest_resource(state, tr_id, payload["pos"], ev):
+				undo_mgr.clear()
+				AudioManager.play("coin")
+				_handle_sim_events(ev)
+		"build":
+			if EconomySystem.construct_building(state, tr_id, payload["pos"], str(payload["building_id"]), ev):
+				undo_mgr.clear()
+				AudioManager.play("coin")
+				_handle_sim_events(ev)
+		"clear_forest":
+			if EconomySystem.clear_forest(state, tr_id, payload["pos"], ev):
+				undo_mgr.clear()
+				AudioManager.play("coin")
+				_handle_sim_events(ev)
+		"grow_forest":
+			if EconomySystem.grow_forest(state, tr_id, payload["pos"], ev):
+				undo_mgr.clear()
+				AudioManager.play("coin")
+				_handle_sim_events(ev)
+		"train":
+			var trained := EconomySystem.train_unit(state, int(payload["city_id"]), str(payload["unit_type"]), ev)
+			if trained != null:
+				undo_mgr.clear()
+				AudioManager.play("coin")
+				_handle_sim_events(ev)
+		"open_city_level":
+			var c := state.get_city_by_id(int(payload["city_id"]))
+			if c != null:
+				city_modal.open_for_city(c)
+	_refresh_all()
+	_check_pending_city_level_modals()
+
+
+func _open_tech_tree() -> void:
+	AudioManager.play("click")
+	tech_modal.open_for_state(state, state.active_tribe_id)
+
+
+func _on_tech_selected(tech_id: String) -> void:
+	var ev: Array[SimEvent] = []
+	if EconomySystem.research_tech(state, state.active_tribe_id, tech_id, ev):
+		undo_mgr.clear()
+		AudioManager.play("level_up")
+		_handle_sim_events(ev)
+		tech_modal.open_for_state(state, state.active_tribe_id)
+		_refresh_all()
+
+
+func _on_city_level_choice(city_id: int, option: String) -> void:
+	var ev: Array[SimEvent] = []
+	if EconomySystem.apply_city_level_choice(state, city_id, option, ev):
+		AudioManager.play("level_up")
+		_handle_sim_events(ev)
+		_refresh_all()
+		_check_pending_city_level_modals()
+
+
+func _check_pending_city_level_modals() -> void:
+	if city_modal.visible:
+		return
+	for c in state.get_tribe_cities(state.active_tribe_id):
+		if not c.pending_level_ups.is_empty():
+			city_modal.open_for_city(c)
+			return
+
+
+func _do_undo() -> void:
+	if not undo_mgr.can_undo():
+		return
+	state = undo_mgr.pop_snapshot()
+	board_view.state = state
+	overlay_view.state = state
+	action_mode = "normal"
+	AudioManager.play("undo")
+	_add_log("Undid last move.")
+	_refresh_all()
+
+
+func _cycle_ready_unit() -> void:
+	var my_units := state.get_tribe_units(state.active_tribe_id)
+	var ready: Array[UnitSim] = []
+	for u in my_units:
+		if u.can_move() or u.can_standard_attack() or u.can_use_ability():
+			ready.append(u)
+	if ready.is_empty():
+		return
+	var idx := 0
+	for i in range(ready.size()):
+		if ready[i].id == selected_unit_id:
+			idx = (i + 1) % ready.size()
+			break
+	var pick := ready[idx]
+	selected_unit_id = pick.id
+	selected_cell = pick.pos
+	action_mode = "normal"
+	cam.focus_cell(pick.pos)
+	AudioManager.play("click")
+	_refresh_all()
+
+
+func _on_end_turn() -> void:
+	if state == null or victory_modal.visible:
+		return
+	# Resolve any pending city level modals first
+	for c in state.get_tribe_cities(state.active_tribe_id):
+		if not c.pending_level_ups.is_empty():
+			city_modal.open_for_city(c)
+			return
+
+	undo_mgr.clear()
+	action_mode = "normal"
+	selected_unit_id = -1
+	var ev: Array[SimEvent] = []
+
+	# Advance to next tribe or finish round
+	var next_tid := state.active_tribe_id + 1
+	while next_tid < state.tribes.size():
+		var ntr := state.get_tribe(next_tid)
+		if ntr != null and not ntr.eliminated:
+			TurnManager.start_tribe_turn(state, next_tid, ev)
+			if ntr.is_ai:
+				TribeAI.run_tribe_turn(state, next_tid, ev)
+				next_tid += 1
+				continue
+			else:
+				# Human hotseat handoff!
+				board_view.viewer_tribe_id = next_tid
+				overlay_view.viewer_tribe_id = next_tid
+				_handle_sim_events(ev)
+				_show_banner("TURN %d — %s (PASS & PLAY)" % [state.turn, ntr.name.to_upper()])
+				var cs := state.get_tribe_cities(next_tid)
+				if not cs.is_empty():
+					cam.focus_cell(cs[0].pos)
+				_refresh_all()
+				return
+		next_tid += 1
+
+	# End-of-Round Phase 3: Execute Telegraphs -> Phase 4: Neutral Mobs move & lock new telegraphs!
+	TurnManager.execute_telegraphs(state, ev)
+	MobAI.run_mob_phase(state, ev)
+	state.turn += 1
+
+	if TurnManager.check_victory(state, ev) >= 0:
+		_handle_sim_events(ev)
+		_refresh_all()
+		victory_modal.open_for_state(state)
+		return
+
+	# Start Tribe 0's new turn (Phase 1 Upkeep + Burning Forest Hazard Tick!)
+	TurnManager.start_tribe_turn(state, 0, ev)
+	board_view.viewer_tribe_id = 0
+	overlay_view.viewer_tribe_id = 0
+	_handle_sim_events(ev)
+	_show_banner("TURN %d — %s" % [state.turn, state.get_tribe(0).name.to_upper()])
+	_refresh_all()
+
+
+func _handle_sim_events(events: Array[SimEvent]) -> void:
+	vfx_layer.spawn_events(events, cam)
+	for ev in events:
+		if ev.type == "MOVE" and ev.unit_id > 0:
+			board_view.trigger_unit_anim(ev.unit_id, "walk", 0.36)
+		elif ev.type in ["VFX", "DAMAGE", "TELEGRAPH_FIRE"] and ev.unit_id > 0:
+			board_view.trigger_unit_anim(ev.unit_id, "attack", 0.52)
+		if ev.text != "":
+			_add_log("[%s] %s" % [ev.type, ev.text])
+	if state.victory_tribe_id >= 0:
+		victory_modal.open_for_state(state)
+
+
+func _refresh_all() -> void:
+	var tr := state.get_tribe(state.active_tribe_id)
+	if tr != null:
+		var inc := EconomySystem.calculate_tribe_income(state, tr.id)
+		var awk := state.get_tribe_awakened_count(tr.id)
+		var turn_str := "Turn %d/%d" % [state.turn, state.max_turns] if state.mode == "perfection" else "Turn %d" % state.turn
+		house_plaque_lbl.text = "✠ %s  ·  %s" % [tr.name, turn_str]
+		stars_plaque_lbl.text = "★ %d  (+%d/t)" % [tr.stars, inc]
+		relics_plaque_lbl.text = "✦ Relics %d/%d" % [awk, tr.awakening_cap]
+		score_plaque_lbl.text = "❖ %d" % tr.score
+
+	undo_btn.disabled = not undo_mgr.can_undo()
+
+	overlay_view.selected_cell = selected_cell
+	overlay_view.reachable_cells = []
+	overlay_view.attack_cells = []
+	overlay_view.ability_cells = []
+
+	var sel_u := state.get_unit_by_id(selected_unit_id)
+	if sel_u != null and sel_u.alive and sel_u.tribe_id == state.active_tribe_id:
+		if action_mode == "ability" and sel_u.can_use_ability():
+			overlay_view.ability_cells = AbilityResolver.get_valid_targets(state, sel_u)
+			var adef := GameData.get_ability_def(sel_u.get_active_ability_id())
+			overlay_view.ability_color = Color(str(adef.get("color", "#38e8ff")))
+		else:
+			action_mode = "normal"
+			overlay_view.reachable_cells = MovementResolver.get_reachable_tiles(state, sel_u)
+			overlay_view.attack_cells = MovementResolver.get_standard_attack_targets(state, sel_u)
+
+	_update_hover_preview()
+	board_view.mark_dirty()
+	overlay_view.queue_redraw()
+	selection_panel.refresh(state, selected_cell, action_mode)
+	if debug_menu != null:
+		debug_menu.bind_context(state, selected_cell, board_view)
+
+
+func _toggle_debug_menu() -> void:
+	if debug_menu == null:
+		return
+	debug_menu.visible = not debug_menu.visible
+	if debug_menu.visible:
+		debug_menu.bind_context(state, selected_cell, board_view)
+	AudioManager.play("click")
+
+
+func _on_debug_state_changed(msg: String) -> void:
+	undo_mgr.clear()
+	_add_log("[DEBUG] %s" % msg)
+	_refresh_all()
+	_check_pending_city_level_modals()
+
+
+func _make_hud_plaque(parent: Node, text_col: Color, border_col: Color) -> Label:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", UiTheme.plaque_box(UiTheme.COL_VOID, border_col))
+	parent.add_child(p)
+	var l := Label.new()
+	UiTheme.style_section_header(l, 13, text_col)
+	p.add_child(l)
+	return l
+
+
+func _show_banner(msg: String) -> void:
+	banner_lbl.text = msg
+	_banner_timer = 3.2
+
+
+func _add_log(msg: String) -> void:
+	_log_lines.append(msg)
+	while _log_lines.size() > 6:
+		_log_lines.pop_front()
+	if log_lbl != null:
+		log_lbl.text = "\n".join(_log_lines)

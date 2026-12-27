@@ -1,0 +1,239 @@
+extends SceneTree
+
+var passed: int = 0
+var failed: int = 0
+
+
+func _init() -> void:
+	print("=== PolyBreach Headless Simulation Test Suite ===")
+	GameData.ensure_loaded()
+	_test_data_loaded()
+	_test_polytopia_combat_math()
+	_test_bump_drown_void_ice()
+	_test_relic_abilities_and_preview()
+	_test_economy_tech_and_relic_drop()
+	_test_turn6_worked_scenario()
+	_test_map_gen_and_ai_soak()
+	print("=================================================")
+	print("Results: %d passed, %d failed" % [passed, failed])
+	quit(0 if failed == 0 else 1)
+
+
+func assert_true(cond: bool, msg: String) -> void:
+	if cond:
+		passed += 1
+	else:
+		failed += 1
+		push_error("FAIL: " + msg)
+		print("FAIL: " + msg)
+
+
+func assert_eq(a: Variant, b: Variant, msg: String) -> void:
+	if a == b:
+		passed += 1
+	else:
+		failed += 1
+		var err := "FAIL: %s (expected %s, got %s)" % [msg, str(b), str(a)]
+		push_error(err)
+		print(err)
+
+
+func _make_basic_state(w: int = 8, h: int = 8) -> GameState:
+	var s := GameState.new()
+	s.fog_enabled = false
+	s.init_grid(w, h)
+	var t0 := TribeSim.new()
+	t0.id = 0
+	t0.stars = 20
+	t0.techs.assign(["climbing", "hunting", "archery", "mining", "forestry", "mathematics", "roads"])
+	t0.init_fog(w * h, true)
+	var t1 := TribeSim.new()
+	t1.id = 1
+	t1.stars = 20
+	t1.faction_color = "red"
+	t1.init_fog(w * h, true)
+	s.tribes.append(t0)
+	s.tribes.append(t1)
+	return s
+
+
+func _test_data_loaded() -> void:
+	assert_eq(GameData.units.size(), 9, "9 playable units (8 classes + Titan)")
+	assert_eq(GameData.relics.size(), 6, "6 core Relics")
+	assert_eq(GameData.techs.size(), 25, "5 branches x 5 techs = 25 techs")
+	assert_eq(GameData.mobs.size(), 6, "6 neutral map mobs")
+	assert_eq(GameData.ruins.size(), 6, "6 ruin types")
+
+
+func _test_polytopia_combat_math() -> void:
+	var s := _make_basic_state()
+	# Full-HP Warrior (ATK 2, DEF 2) vs Full-HP Warrior (ATK 2, DEF 2) on Open Field (1.0x)
+	# aF = 2, dF = 2 => Damage = round(0.5 * 2 * 4.5) = round(4.5) = 5; Retaliation = 5
+	var w1 := s.add_unit(UnitSim.create_playable(0, 0, "warrior", Vector2i(2, 2)))
+	var w2 := s.add_unit(UnitSim.create_playable(0, 1, "warrior", Vector2i(3, 2)))
+	var res := CombatMath.compute_standard_clash(s, w1, w2)
+	assert_eq(res["damage"], 5, "Full-HP Warrior vs Warrior deals 5 dmg")
+	assert_eq(res["retaliation"], 5, "Full-HP Warrior vs Warrior retaliates 5 dmg")
+
+	# City Wall (4.0x DEF) drastically reduces damage
+	var c := CitySim.new()
+	c.owner_tribe_id = 1
+	c.pos = Vector2i(3, 2)
+	c.has_wall = true
+	s.add_city(c)
+	var res_wall := CombatMath.compute_standard_clash(s, w1, w2)
+	assert_true(int(res_wall["damage"]) < int(res["damage"]), "City Wall x4 reduces clash damage")
+
+
+func _test_bump_drown_void_ice() -> void:
+	var s := _make_basic_state()
+	var ev: Array[SimEvent] = []
+	s.get_tile(Vector2i(4, 2)).terrain = "mountain"
+	s.get_tile(Vector2i(1, 2)).terrain = "water"
+	s.get_tile(Vector2i(2, 5)).terrain = "ice"
+	s.get_tile(Vector2i(6, 2)).terrain = "void"
+
+	var pusher := s.add_unit(UnitSim.create_playable(0, 0, "warrior", Vector2i(2, 2)))
+	var mob := s.add_unit(UnitSim.create_mob(0, "dire_boar", Vector2i(3, 2)))
+	# Push mob east into Mountain (4, 2) -> stays at (3, 2), takes 1 Bump dmg (10 -> 9)
+	DisplacementResolver.push_unit(s, mob, Vector2i(1, 0), 1, pusher, ev)
+	assert_eq(mob.pos, Vector2i(3, 2), "Mountain stops push")
+	assert_eq(mob.hp, 9, "Mountain bump deals 1 dmg")
+
+	# Push another mob west into Water (1, 2) -> instant drown!
+	var mob2 := s.add_unit(UnitSim.create_mob(0, "flame_imp", Vector2i(2, 2)))
+	mob2.pos = Vector2i(2, 3)
+	s.get_tile(Vector2i(1, 3)).terrain = "water"
+	DisplacementResolver.push_unit(s, mob2, Vector2i(-1, 0), 1, pusher, ev)
+	assert_true(not mob2.alive, "Flame Imp drowns in water without exploding")
+
+	# Ice -> Cracked Ice -> Water shatter drowns occupant
+	var mob3 := s.add_unit(UnitSim.create_mob(0, "goblin_sapper", Vector2i(2, 5)))
+	DisplacementResolver.impact_ice(s, Vector2i(2, 5), 0, ev)
+	assert_eq(s.get_tile(Vector2i(2, 5)).terrain, "cracked_ice", "1st impact cracks ice")
+	assert_true(mob3.alive, "Mob survives cracked ice")
+	DisplacementResolver.impact_ice(s, Vector2i(2, 5), 0, ev)
+	assert_eq(s.get_tile(Vector2i(2, 5)).terrain, "water", "2nd impact shatters ice into water")
+	assert_true(not mob3.alive, "Mob drowns when ice shatters beneath it")
+
+	# Void erases standard mob
+	var mob4 := s.add_unit(UnitSim.create_mob(0, "chain_wraith", Vector2i(5, 2)))
+	DisplacementResolver.push_unit(s, mob4, Vector2i(1, 0), 1, pusher, ev)
+	assert_true(not mob4.alive, "Void chasm erases standard mob")
+
+
+func _test_relic_abilities_and_preview() -> void:
+	var s := _make_basic_state()
+	var mystic := s.add_unit(UnitSim.create_playable(0, 0, "mystic", Vector2i(2, 3)))
+	mystic.is_awakened = true
+	mystic.relic_id = "void_singularity"
+	var m1 := s.add_unit(UnitSim.create_mob(0, "dire_boar", Vector2i(4, 2)))
+	var m2 := s.add_unit(UnitSim.create_mob(0, "dire_boar", Vector2i(4, 4)))
+	# Preview Void Singularity on (4, 3): m1 moves to (4, 3), then m2 tries to pull into (4, 3) and BUMPS m1!
+	var prev := PreviewEngine.preview_ability(s, mystic.id, Vector2i(4, 3))
+	assert_true(prev["valid"], "Void Singularity preview is valid")
+	assert_eq(m1.pos, Vector2i(4, 2), "Preview did not mutate real GameState")
+	assert_true((prev["bumps"] as Array).size() == 1, "Preview detected exact Bump collision from Void Pull")
+
+	var ev: Array[SimEvent] = []
+	AbilityResolver.execute_ability(s, mystic, Vector2i(4, 3), ev)
+	assert_eq(m1.pos, Vector2i(4, 3), "m1 pulled to center")
+	assert_eq(m2.pos, Vector2i(4, 4), "m2 bumped into m1 and stopped")
+	assert_eq(m1.hp, 9, "m1 took 1 Bump dmg")
+	assert_eq(m2.hp, 9, "m2 took 1 Bump dmg")
+
+
+func _test_economy_tech_and_relic_drop() -> void:
+	var s := _make_basic_state()
+	var c1 := CitySim.new()
+	c1.owner_tribe_id = 0
+	c1.pos = Vector2i(1, 1)
+	c1.level = 1
+	c1.is_capital = true
+	s.add_city(c1)
+	var c2 := CitySim.new()
+	c2.owner_tribe_id = 0
+	c2.pos = Vector2i(4, 1)
+	c2.level = 1
+	s.add_city(c2)
+
+	# 2 cities => Tier 2 tech cost = (2 * 2) + 4 = 8
+	assert_eq(EconomySystem.get_tech_cost(s, 0, "riding"), 6, "Tier 1 with 2 cities = 6 Stars")
+	assert_eq(EconomySystem.get_tech_cost(s, 0, "strategy"), 8, "Tier 2 with 2 cities = 8 Stars")
+	# Philosophy -33% discount (ceil(8 * 0.67) = 6)
+	s.get_tribe(0).techs.append("philosophy")
+	assert_eq(EconomySystem.get_tech_cost(s, 0, "strategy"), 6, "Philosophy reduces 8 Stars -> 6 Stars")
+
+	# Drop-on-death Relic rule
+	var ev: Array[SimEvent] = []
+	var hero := s.add_unit(UnitSim.create_playable(0, 0, "warrior", Vector2i(3, 4)))
+	hero.is_awakened = true
+	hero.relic_id = "frost_sigil"
+	DisplacementResolver.kill_unit(s, hero, 1, ev, false, null)
+	assert_eq(s.get_tile(Vector2i(3, 4)).dropped_relic, "frost_sigil", "Dead Awakened unit drops Relic on tile")
+
+
+func _test_turn6_worked_scenario() -> void:
+	var s := ScenarioFactory.create_turn6_showcase()
+	var ev: Array[SimEvent] = []
+
+	var cap := s.get_city_at(Vector2i(2, 3))
+	var mortar := s.get_unit_at(Vector2i(2, 4))
+	var archer := s.get_unit_at(Vector2i(4, 5))
+	var warrior := s.get_unit_at(Vector2i(2, 6))
+	var beetle_a := s.get_unit_at(Vector2i(5, 3))
+	var beetle_b := s.get_unit_at(Vector2i(5, 5))
+	var sawmill_hp_before := s.get_tile(Vector2i(4, 3)).building_hp
+
+	# Step 2: Economy — Build Mine (5 Stars) on Ore Mountain (2, 2) -> Capital reaches Level 3 -> Pick City Wall!
+	assert_true(EconomySystem.construct_building(s, 0, Vector2i(2, 2), "mine", ev), "Built Mine on Ore Mountain")
+	assert_eq(cap.level, 3, "Capital leveled up to Level 3")
+	assert_true(EconomySystem.apply_city_level_choice(s, cap.id, "a", ev), "Selected City Wall at Level 3")
+	assert_true(cap.has_wall, "Capital now has City Wall")
+
+	# Step 3: Mortar fires Shock Shell at empty tile (5, 4) between Beetle A & Beetle B
+	var prev := PreviewEngine.preview_ability(s, mortar.id, Vector2i(5, 4))
+	assert_true(prev["valid"], "Shock Shell preview valid")
+	assert_true((prev["telegraph_changes"] as Array).size() >= 2, "Preview detects both Beetles' shifted telegraphs")
+	assert_true(AbilityResolver.execute_ability(s, mortar, Vector2i(5, 4), ev), "Mortar fired Shock Shell")
+	assert_eq(beetle_a.pos, Vector2i(5, 2), "Beetle A pushed north away from Sawmill")
+	assert_eq(beetle_b.pos, Vector2i(5, 6), "Beetle B pushed south into Forest")
+
+	# Step 4: Archer fires Ember Arrow at Beetle B inside Forest (5, 6)
+	assert_true(AbilityResolver.execute_ability(s, archer, Vector2i(5, 6), ev), "Archer fired Ember Arrow")
+	assert_eq(beetle_b.hp, 5, "Beetle B took 1 flat fire dmg (6 -> 5)")
+	assert_eq(s.get_tile(Vector2i(5, 6)).terrain, "burning_forest", "Forest ignited into Burning Forest")
+	assert_eq(CombatMath.get_terrain_defense_bonus(s, beetle_b), 1.0, "Burning Forest strips 1.5x cover down to 1.0x")
+
+	# Step 5: Warrior moves onto Ancient Armory (3, 6) and claims Kinetic Gauntlet
+	var mv := TurnManager.move_unit(s, warrior.id, Vector2i(3, 6), ev)
+	assert_true(mv["ok"], "Warrior moved onto Ancient Armory")
+	assert_true(TurnManager.claim_ruin_or_capture(s, warrior.id, ev), "Warrior claimed Ancient Armory")
+	assert_true(warrior.is_awakened and warrior.relic_id == "kinetic_gauntlet", "Warrior ascended with Kinetic Gauntlet")
+
+	# Step 6: End Turn Telegraph Execution + Next Turn Fire Tick
+	TurnManager.execute_telegraphs(s, ev)
+	assert_eq(s.get_tile(Vector2i(4, 3)).building_hp, sawmill_hp_before, "Sawmill survived untouched because Beetle A was shifted!")
+
+	HazardSystem.process_turn_start_hazards(s, ev)
+	assert_eq(beetle_b.hp, 4, "Burning Forest ticked 1 Fire dmg onto Beetle B (5 -> 4)")
+
+
+func _test_map_gen_and_ai_soak() -> void:
+	var s := MapGenerator.generate_match(14, "domination", 4242, false, 2)
+	assert_eq(s.tribes.size(), 2, "MapGenerator created 2 tribes")
+	assert_eq(s.cities.size(), 2, "MapGenerator placed 2 starting capitals")
+	assert_true(s.get_neutral_mobs().size() >= 4, "MapGenerator spawned neutral mobs")
+	var ev: Array[SimEvent] = []
+	for t in range(1, 25):
+		s.turn = t
+		for tid in range(s.tribes.size()):
+			TurnManager.start_tribe_turn(s, tid, ev)
+			TribeAI.run_tribe_turn(s, tid, ev)
+		TurnManager.execute_telegraphs(s, ev)
+		MobAI.run_mob_phase(s, ev)
+		if TurnManager.check_victory(s, ev) >= 0:
+			break
+	assert_true(s.tribes[0].score > 0 or s.tribes[1].score > 0, "25-turn AI vs AI soak test ran cleanly with active progression")
+	assert_true(ev.size() > 20, "AI soak generated rich simulation events (%d)" % ev.size())
+

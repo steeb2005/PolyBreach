@@ -1,0 +1,184 @@
+{
+  "units": {
+    "warrior": {
+      "id": "warrior",
+      "name": "Warrior",
+      "cost": 2,
+      "tech": "",
+      "max_hp": 10,
+      "atk": 2,
+      "def": 2,
+      "move": 1,
+      "range": 1,
+      "vision": 1,
+      "keywords": ["dash", "fortify"],
+      "veteran_trait": "sturdy",
+      "veteran_desc": "Sturdy: +1 Bump damage dealt.",
+      "signature_ability": "ram_punch",
+      "upgrades": {
+        "a": { "id": "ram_dmg", "name": "Heavy Knuckles", "cost": 5, "desc": "+1 flat Ram Punch damage" },
+        "b": { "id": "ram_push2", "name": "Titan Shove", "cost": 7, "desc": "Push 2 tiles instead of 1" }
+      }
+    },
+    "scout": {
+      "id": "scout",
+      "name": "Scout",
+      "cost": 2,
+      "tech": "",
+      "max_hp": 8,
+      "atk": 1,
+      "def": 1,
+      "move": 2,
+      "range": 1,
+      "vision": 2,
+      "keywords": ["dash"],
+      "veteran_trait": "fleet",
+      "veteran_desc": "Fleet: Ignores Forest movement slow.",
+      "signature_ability": "smoke_dash",
+      "upgrades": {
+        "a": { "id": "smoke_2t", "name": "Dense Cinder", "cost": 5, "desc": "Smoke lasts 2 turns" },
+        "b": { "id": "smoke_gust", "name": "Gale Step", "cost": 7, "desc": "Push adjacent foes 1 tile on landing" }
+      }
+    },
+    "rider": {
+      "id": "rider",
+      "name": "Rider",
+      "cost": 3,
+      "tech": "riding",
+      "max_hp": 10,
+      "atk": 2,
+      "def": 1,
+      "move": 2,
+      "range": 1,
+      "vision": 1,
+      "keywords": ["dash", "escape"],
+      "veteran_trait": "momentum",
+      "veteran_desc": "Momentum: +1 damage after moving 2+ tiles.",
+      "signature_ability": "joust_skewer",
+      "upgrades": {
+        "a": { "id": "joust_dmg", "name": "Barbed Lance", "cost": 6, "desc": "+1 flat Joust Skewer damage" },
+        "b": { "id": "joust_smoke", "name": "Dust Trail", "cost": 8, "desc": "Charge leaves Smoke behind" }
+      }
+    },
+    "archer": {
+      "id": "archer",
+      "name": "Archer",
+      "cost": 3,
+      "tech": "archery",
+      "max_hp": 10,
+      "atk": 2,
+      "def": 1,
+      "move": 1,
+      "range": 2,
+      "vision": 1,
+      "keywords": ["dash"],
+      "veteran_trait": "keen_eye",
+      "veteran_desc": "Keen Eye: +1 Range when standing on Mountains.",
+      "signature_ability": "ember_arrow",
+      "upgrades": {
+        "a": { "id": "ember_push", "name": "Concussive Shaft", "cost": 6, "desc": "Push target 1 tile on hit" },
+        "b": { "id": "ember_line2", "name": "Wildfire Volley", "cost": 8, "desc": "Ignite a 2-tile line" }
+      }
+    },
+    "defender": {
+      "id": "defender",
+      "name": "Defender",
+      "cost": 3,
+      "tech": "strategy",
+      "max_hp": 15,
+      "atk": 1,
+      "def": 3,
+      "move": 1,
+      "range": 1,
+      "vision": 1,
+      "keywords": ["fortify"],
+      "veteran_trait": "anchor",
+      "veteran_desc": "Anchor: Immune to push and pull.",
+      "signature_ability": "shield_brace",
+      "upgrades": {
+        "a": { "id": "brace_armor", "name": "Aegis Ward", "cost": 6, "desc": "Grant swapped ally +1 Armor" },
+        "b": { "id": "brace_dmg2", "name": "Spiked Tower", "cost": 7, "desc": "Push deals 2 flat damage" }
+      }
+    },
+    "swordsman": {
+      "id": "swordsman",
+      "name": "Swordsman",
+      "cost": 5,
+      "tech": "smithery",
+      "max_hp": 15,
+      "atk": 3,
+      "def": 3,
+      "move": 1,
+      "range": 1,
+      "vision": 1,
+      "keywords": ["dash"],
+      "veteran_trait": "executioner",
+      "veteran_desc": "Executioner: +1 damage vs Burning or Cracked targets.",
+      "signature_ability": "judgment_drop",
+      "upgrades": {
+        "a": { "id": "drop_dmg", "name": "Meteoric Edge", "cost": 7, "desc": "+1 slam damage" },
+        "b": { "id": "drop_crater", "name": "Golden Crater", "cost": 9, "desc": "Cracks Ice and clears Burn" }
+      }
+    },
+    "mortar": {
+      "id": "mortar",
+      "name": "Mortar",
+      "cost": 8,
+      "tech": "mathematics",
+      "max_hp": 10,
+      "atk": 4,
+      "def": 0,
+      "move": 1,
+      "range": 3,
+      "vision": 1,
+      "keywords": ["stiff"],
+      "veteran_trait": "dialed_in",
+      "veteran_desc": "Dialed In: Never hurts friendly buildings.",
+      "signature_ability": "shock_shell",
+      "upgrades": {
+        "a": { "id": "shell_dmg2", "name": "Siege Charge", "cost": 8, "desc": "+2 center damage" },
+        "b": { "id": "shell_ignite", "name": "Incendiary Fuse", "cost": 9, "desc": "Ignite center tile on impact" }
+      }
+    },
+    "mystic": {
+      "id": "mystic",
+      "name": "Mystic",
+      "cost": 5,
+      "tech": "philosophy",
+      "max_hp": 10,
+      "atk": 0,
+      "def": 1,
+      "move": 1,
+      "range": 1,
+      "vision": 1,
+      "keywords": ["heal_others", "convert"],
+      "veteran_trait": "siphon",
+      "veteran_desc": "Siphon: Heals +2 HP when canceling an enemy telegraph.",
+      "signature_ability": "void_pull",
+      "upgrades": {
+        "a": { "id": "void_all4", "name": "Gravity Well", "cost": 7, "desc": "Pull all 4 neighbors 1 tile inward" },
+        "b": { "id": "void_stun", "name": "Mind Lock", "cost": 9, "desc": "Apply Stun (cancels telegraph)" }
+      }
+    },
+    "titan": {
+      "id": "titan",
+      "name": "Titan",
+      "cost": 0,
+      "tech": "",
+      "max_hp": 30,
+      "atk": 5,
+      "def": 4,
+      "move": 1,
+      "range": 1,
+      "vision": 1,
+      "keywords": ["fortify", "heavy"],
+      "veteran_trait": "anchor",
+      "veteran_desc": "Colossus: Heavy unit; innate Push-Slam.",
+      "signature_ability": "ram_punch",
+      "upgrades": {
+        "a": { "id": "titan_dmg", "name": "Seismic Fist", "cost": 8, "desc": "+2 flat Push-Slam damage" },
+        "b": { "id": "titan_push2", "name": "Avalanche", "cost": 10, "desc": "Push 2 tiles" }
+      }
+    }
+  }
+}

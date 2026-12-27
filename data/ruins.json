@@ -1,0 +1,47 @@
+{
+  "ruins": {
+    "ancient_armory": {
+      "id": "ancient_armory",
+      "name": "Ancient Armory",
+      "guard": "dire_boar",
+      "reward": "relic",
+      "desc": "Grants a Tactical Relic directly to the claiming unit (or drops a pickup token)."
+    },
+    "elemental_brazier": {
+      "id": "elemental_brazier",
+      "name": "Elemental Brazier",
+      "guard": "flame_imp",
+      "reward": "elemental_infusion",
+      "desc": "Grants Fireproof resistance + 1 free Relic/Ability upgrade."
+    },
+    "forgotten_vault": {
+      "id": "forgotten_vault",
+      "name": "Forgotten Vault",
+      "guard": "",
+      "reward": "stars",
+      "amount": 10,
+      "desc": "Grants +10 Stars (+12 Stars in contested neutral border zones)."
+    },
+    "scholars_obelisk": {
+      "id": "scholars_obelisk",
+      "name": "Scholar's Obelisk",
+      "guard": "",
+      "reward": "free_tech",
+      "desc": "Unlocks 1 free Tech from your lowest unresearched tier."
+    },
+    "abandoned_foundry": {
+      "id": "abandoned_foundry",
+      "name": "Abandoned Foundry",
+      "guard": "stone_troll",
+      "reward": "veteran_and_bonus",
+      "desc": "Instant Veteran promotion (+5 max HP + Trait) + permanent +1 special dmg."
+    },
+    "watchmans_spire": {
+      "id": "watchmans_spire",
+      "name": "Watchman's Spire",
+      "guard": "",
+      "reward": "reveal_map",
+      "desc": "Clears wide Fog of War & pins every unvisited Ancient Armory."
+    }
+  }
+}

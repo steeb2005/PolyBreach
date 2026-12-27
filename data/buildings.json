@@ -1,0 +1,97 @@
+{
+  "buildings": {
+    "lumber_hut": {
+      "id": "lumber_hut", "name": "Lumber Hut", "cost": 3, "tech": "forestry",
+      "terrains": ["forest"], "pop": 1, "fireproof": false, "solid_bumper": false,
+      "upgrades_to": "sawmill", "desc": "+1 Pop on Forest."
+    },
+    "sawmill": {
+      "id": "sawmill", "name": "Sawmill", "cost": 6, "tech": "mathematics",
+      "terrains": ["field", "forest"], "pop": 1, "adj_bonus_building": "lumber_hut", "adj_pop": 1,
+      "fireproof": true, "solid_bumper": true, "upgrades_to": "",
+      "desc": "+1 Pop per adjacent Lumber Hut; Fireproof stone roof."
+    },
+    "farm": {
+      "id": "farm", "name": "Farm", "cost": 5, "tech": "farming",
+      "terrains": ["field"], "requires_resource": "crop", "pop": 2, "fireproof": false, "solid_bumper": false,
+      "upgrades_to": "windmill", "desc": "+2 Pop on Crop tile."
+    },
+    "windmill": {
+      "id": "windmill", "name": "Windmill", "cost": 7, "tech": "construction",
+      "terrains": ["field"], "pop": 1, "adj_bonus_building": "farm", "adj_pop": 1,
+      "fireproof": false, "solid_bumper": true, "upgrades_to": "",
+      "desc": "+1 Pop per adjacent Farm; boosts adjacent Market."
+    },
+    "mine": {
+      "id": "mine", "name": "Mine", "cost": 5, "tech": "mining",
+      "terrains": ["mountain"], "requires_resource": "ore", "pop": 2, "fireproof": true, "solid_bumper": false,
+      "upgrades_to": "forge", "desc": "+2 Pop on Ore Mountain."
+    },
+    "forge": {
+      "id": "forge", "name": "Forge", "cost": 7, "tech": "smithery",
+      "terrains": ["field", "mountain"], "pop": 1, "adj_bonus_building": "mine", "adj_pop": 2,
+      "fireproof": true, "solid_bumper": true, "upgrades_to": "",
+      "desc": "+2 Pop per adjacent Mine; adjacent allies gain +1 Bump dmg."
+    },
+    "port": {
+      "id": "port", "name": "Port", "cost": 7, "tech": "fishing",
+      "terrains": ["water", "beach"], "pop": 1, "fireproof": true, "solid_bumper": false,
+      "upgrades_to": "war_harbor", "desc": "+1 Pop; links coastal cities & embarks units."
+    },
+    "war_harbor": {
+      "id": "war_harbor", "name": "War Harbor", "cost": 9, "tech": "navigation",
+      "terrains": ["water", "beach"], "pop": 2, "fireproof": true, "solid_bumper": false,
+      "upgrades_to": "", "desc": "Upgraded Port; embarked units gain +1 Armor."
+    },
+    "market": {
+      "id": "market", "name": "Market", "cost": 6, "tech": "trade",
+      "terrains": ["field", "desert"], "pop": 0, "fireproof": false, "solid_bumper": true,
+      "upgrades_to": "grand_exchange", "desc": "+1 Star/turn per adjacent Sawmill, Windmill, or Forge."
+    },
+    "grand_exchange": {
+      "id": "grand_exchange", "name": "Grand Exchange", "cost": 10, "tech": "trade",
+      "terrains": ["field", "desert"], "pop": 1, "fireproof": true, "solid_bumper": true,
+      "upgrades_to": "", "desc": "2-tile Market income radius & -2 Star Relic upgrades nearby."
+    },
+    "watchpost": {
+      "id": "watchpost", "name": "Watchpost", "cost": 5, "tech": "meditation",
+      "terrains": ["field", "desert", "mountain"], "pop": 0, "fireproof": true, "solid_bumper": true,
+      "upgrades_to": "overwatch_tower", "desc": "Hard bumper obstacle; reveals 2-tile vision."
+    },
+    "overwatch_tower": {
+      "id": "overwatch_tower", "name": "Overwatch Tower", "cost": 8, "tech": "free_spirit",
+      "terrains": ["field", "desert", "mountain"], "pop": 0, "fireproof": true, "solid_bumper": true,
+      "upgrades_to": "", "desc": "Auto-fires 1 ping dmg at first foe moving/pushed into range 2."
+    },
+    "reliquary": {
+      "id": "reliquary", "name": "Reliquary", "cost": 8, "tech": "diplomacy",
+      "terrains": ["field", "desert"], "pop": 1, "fireproof": true, "solid_bumper": true,
+      "upgrades_to": "grand_shrine", "desc": "Heals +4 HP to adjacent allies; swaps Relics cleanly."
+    },
+    "grand_shrine": {
+      "id": "grand_shrine", "name": "Grand Shrine", "cost": 12, "tech": "diplomacy",
+      "terrains": ["field", "desert"], "pop": 2, "fireproof": true, "solid_bumper": true,
+      "upgrades_to": "", "desc": "+1 Awakening Cap; adjacent Veterans can forge a Relic (10 Stars)."
+    },
+    "road": {
+      "id": "road", "name": "Road", "cost": 3, "tech": "roads",
+      "terrains": ["field", "desert", "forest", "beach"], "pop": 0, "fireproof": false, "solid_bumper": false,
+      "upgrades_to": "stone_causeway", "desc": "Connects cities (+1 Star/turn) & boosts movement."
+    },
+    "stone_causeway": {
+      "id": "stone_causeway", "name": "Stone Causeway", "cost": 6, "tech": "chivalry",
+      "terrains": ["field", "desert", "forest", "beach", "water", "ice"], "pop": 0, "fireproof": true, "solid_bumper": false,
+      "upgrades_to": "", "desc": "Fireproof & uncrackable road/bridge."
+    },
+    "firebreak_trench": {
+      "id": "firebreak_trench", "name": "Firebreak Trench", "cost": 2, "tech": "farming",
+      "terrains": ["field", "desert", "ash"], "pop": 0, "fireproof": true, "solid_bumper": false,
+      "upgrades_to": "oil_moat", "desc": "Halts spreading Forest fires; pushed foes take +1 stumble dmg."
+    },
+    "oil_moat": {
+      "id": "oil_moat", "name": "Oil Moat", "cost": 5, "tech": "construction",
+      "terrains": ["field", "desert", "ash"], "pop": 0, "fireproof": false, "solid_bumper": false,
+      "upgrades_to": "", "desc": "Pushing a Burning unit in deals +2 Blaze damage."
+    }
+  }
+}
