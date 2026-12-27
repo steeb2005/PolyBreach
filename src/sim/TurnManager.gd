@@ -114,7 +114,8 @@ static func standard_attack(state: GameState, attacker_id: int, target_pos: Vect
 	var dmg := int(res["damage"])
 	var retal := int(res["retaliation"])
 
-	events.append(SimEvent.make("VFX", atk_u.pos, target_pos, dmg, "slash", ""))
+	var vfx_tag := "arrow" if atk_u.unit_type == "archer" else "slash"
+	events.append(SimEvent.make("VFX", atk_u.pos, target_pos, dmg, vfx_tag, "", atk_u.id, def_u.id))
 	if def_u.frozen and dmg > 0:
 		def_u.frozen = false
 		events.append(SimEvent.make("UNFREEZE", def_u.pos, def_u.pos, 0, "frost", "Shattered!", -1, def_u.id))

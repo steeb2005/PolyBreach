@@ -6,18 +6,30 @@ All notable changes to **PolyBreach** (Godot 4.7.2) are documented here.
 
 ## [Unreleased]
 
-### Art & Sprite Pipeline (In Progress)
-- Redid all **31 structure sprites** in `assets/sprites/structures/` at crisp `144×192` (`2×` tile resolution) via [build_structures_hd.py](tools/art_gen/build_structures_hd.py): directly extracted `city_l5`, `city_wall`, `farm`, `lumber_hut`, `village`, and `windmill` from the uploaded reference sheet and rebuilt the remaining 25 structures in true 2:1 isometric projection matched to its sampled limestone/timber/ink palette. Added `_draw_tile_overlay()` in [BoardView.gd](src/view/BoardView.gd) so `144×192` structures render 1:1 at default `2×` zoom, plus QA showcase [structures_showcase.png](tools/art_gen/structures_showcase.png).
-- Prepared 4-direction isometric **Warrior** reference sheet (`6×12` animated spritesheet) and generated matching 4-direction 16-bit tactics RPG pixel-art sheets for **Scout**, **Rider**, **Archer**, **Defender**, **Swordsman**, **Mystic**, and **Titan** (with **Mortar** pending retry due to generator capacity).
-- Added [process_unit_sheets.py](tools/art_gen/process_unit_sheets.py) to strip backgrounds, align feet, and recolor faction palettes (`blue`, `red`, `amber`, `teal`).
-- Updated [UnitSim.gd](src/sim/UnitSim.gd), [TurnManager.gd](src/sim/TurnManager.gd), [AbilityResolver.gd](src/sim/AbilityResolver.gd), [BoardView.gd](src/view/BoardView.gd), and [MainGame.gd](src/view/MainGame.gd) to support 4-direction facing (`SW`, `SE`, `NW`, `NE`), `6×12` animated spritesheets, and lunge/breathing animations on `4dir` strips.
+### Units, Mobs & Attack Animations
+- Replaced **all 9 playable units** (`warrior`, `scout`, `rider`, `archer`, `defender`, `swordsman`, `mortar`, `mystic`, `titan`) across all 4 factions (`blue`, `red`, `amber`, `teal`) with crisp 4-direction idle strips (`*_4dir.png`), thumbnails (`*_front.png`, `*_back.png`), and dedicated **6×4 attack animation sheets** (`*_attack.png`).
+  - Added importers: [import_uploaded_attacks.py](tools/art_gen/import_uploaded_attacks.py) (`defender`, `warrior`), [import_uploaded_titan.py](tools/art_gen/import_uploaded_titan.py), [import_uploaded_rider.py](tools/art_gen/import_uploaded_rider.py), [import_uploaded_mystic.py](tools/art_gen/import_uploaded_mystic.py), and [import_uploaded_batch_units.py](tools/art_gen/import_uploaded_batch_units.py) (`archer`, `mortar`, `swordsman`), plus updated `scout`.
+  - Fixed flipped source frames (`rider` Row 0 Col 2, `mystic` Row 2 Col 5, `swordsman` Row 2 Col 5, `scout` Row 2 Col 5), cleared enclosed white gaps on `titan`, and matched `titan_attack.png` scale to `TITAN_STRIP_SCALE` (`0.68`) in [BoardView.gd](src/view/BoardView.gd).
+- Switched `warrior` and `flame_imp` idle/walk rendering from continuous 6×12 animated sheets to static `*_4dir.png` strips (keeping only the 4-direction attack rows as `*_attack.png`). Moved the original full `*_sheet.png` files into `references/sprite_sheets/`.
+- Replaced **Chain Wraith** (`chain_wraith_4dir.png`, `chain_wraith.png`) and **Cinder Dragon** (`cinder_dragon_4dir.png`, `cinder_dragon.png`) with new 4-direction pixel-art sprites.
+- Added **flying arrow projectile VFX** ([arrow_4dir.png](assets/sprites/vfx/arrow_4dir.png)) for Archer standard attacks and fiery **Ember Arrow** shots via [VfxLayer.gd](src/view/VfxLayer.gd), [TurnManager.gd](src/sim/TurnManager.gd), [AbilityResolver.gd](src/sim/AbilityResolver.gd), and [MainGame.gd](src/view/MainGame.gd).
 
-### Documentation & Tooling
-- Added [AGENTS.md](AGENTS.md) codebase map, fast task router, PowerShell verification commands, and Godot 4.7 gotchas.
-- Added temporary art-redesign checklists in `temp/`:
-  - [temp/units_and_monsters.md](temp/units_and_monsters.md) — all 9 playable units and 6 fantasy monsters.
-  - [temp/map_assets.md](temp/map_assets.md) — all 62 map PNGs and procedurally drawn map elements.
-  - [temp/structures.md](temp/structures.md) — all 31 structure sprites (cities, walls, buildings, roads, trenches, ruins) with full stats/effects.
+### Terrain, Structures & Map Rendering
+- Added **6 seamless Field variants** (`field_0.png`–`field_5.png`) via [build_seamless_fields.py](tools/art_gen/build_seamless_fields.py) with weighted spatial hashing in [BoardView.gd](src/view/BoardView.gd) so grass blends organically with rare pebble accents (`~7%`).
+- Replaced both **Burning Forest** frames (`burning_forest_0.png`, `burning_forest_1.png`) via [import_uploaded_burning_forest.py](tools/art_gen/import_uploaded_burning_forest.py) aligned pixel-for-pixel with `field_0.png` and `forest_0.png`.
+- Fixed **Burning Forest clipping** over southern tiles/borders/buildings by moving its 3 Hz frame toggle inside `_static_layer` in exact diagonal painter order ([BoardView.gd](src/view/BoardView.gd)).
+- Replaced all **Cities** with 8 rebuilt sprites (`city_l1`–`city_l5`, plus `city_l3_walled`–`city_l5_walled`) via [import_uploaded_cities.py](tools/art_gen/import_uploaded_cities.py). Removed the separate `city_wall.png` overlay and updated [BoardView.gd](src/view/BoardView.gd), [SelectionPanel.gd](src/ui/SelectionPanel.gd), [DebugMenu.gd](src/ui/DebugMenu.gd), and [fit_structures_to_tile.py](tools/art_gen/fit_structures_to_tile.py).
+- Replaced static `road.png` with **procedural auto-connecting isometric roads** in [BoardView.gd](src/view/BoardView.gd) that automatically connect and straighten between adjacent roads, causeways, cities, villages, ports, and war harbors. Removed `road.png` from assets and the Preview Gallery.
+- Replaced **Forgotten Vault** (`forgotten_vault.png`) with the new mossy stone dome tomb sprite.
+- Added **4-direction Beach auto-orientation** and post-sculpt validation in [MapGenerator.gd](src/sim/MapGenerator.gd) so generated beaches always orthogonally border real `water` tiles (with [BoardView.gd](src/view/BoardView.gd) prioritizing `water` over `ice`/`cracked_ice`).
+- Added a **7-frame Fog Clear bursting cloud animation** ([fog_clear_sheet.png](assets/sprites/tiles/fog_clear_sheet.png)) via [import_uploaded_fog_clear.py](tools/art_gen/import_uploaded_fog_clear.py) that plays once whenever fog lifts on newly revealed tiles while keeping `fog_0.png` unchanged on unexplored tiles.
+
+### UI, Readability & Tooling
+- Minimized the **Gothic City Banner** in [BoardView.gd](src/view/BoardView.gd) from `78×22 px` down to `38–56×13 px` with full-width `2.5 px` golden population pips, tucked neatly onto the city's own tile so it stops covering tiles below (shifting slightly when a unit stands inside the city).
+- Added **2×2 px Move (cyan/white) and Action (gold/crimson) micro-pips** next to the HP bar for the active player's units in [BoardView.gd](src/view/BoardView.gd).
+- Fixed **Unclaimed Village** sidebar display in [SelectionPanel.gd](src/ui/SelectionPanel.gd) to show a dedicated village card with `village.png`, coordinates, and capture info (plus Road / Stone Causeway detail lines).
+- Added [.gitignore](.gitignore) configured for Godot 4, Python art scripts, temporary files, and OS/editor files.
+- Re-verified: **50/50** simulation tests passed ([test_runner.gd](tests/test_runner.gd)), **0** scene smoke test failures ([TestScenes.tscn](tests/TestScenes.tscn)).
 
 ---
 

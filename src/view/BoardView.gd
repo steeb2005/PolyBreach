@@ -544,8 +544,9 @@ func _get_unit_draw_info(u: UnitSim) -> Dictionary:
 		if atk_tex != null and is_attack:
 			var fw := float(atk_tex.get_width()) / 6.0
 			var fh := float(atk_tex.get_height()) / 4.0
-			var dw := fw * UNIT_SHEET_SCALE
-			var dh := fh * UNIT_SHEET_SCALE
+			var sc := TITAN_STRIP_SCALE if u.unit_type == "titan" else UNIT_SHEET_SCALE
+			var dw := fw * sc
+			var dh := fh * sc
 			var prog := clampf(float(active_anim["t"]) / float(active_anim["dur"]), 0.0, 0.999)
 			var frame := int(prog * 6.0)
 			return {

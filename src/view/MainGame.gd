@@ -580,6 +580,10 @@ func _handle_sim_events(events: Array[SimEvent]) -> void:
 			board_view.trigger_unit_anim(ev.unit_id, "walk", 0.36)
 		elif ev.type in ["VFX", "DAMAGE", "TELEGRAPH_FIRE"] and ev.unit_id > 0:
 			board_view.trigger_unit_anim(ev.unit_id, "attack", 0.52)
+			if ev.type == "VFX" and ev.tag == "fire" and ev.from_pos != ev.to_pos:
+				var shooter := state.get_unit_by_id(ev.unit_id)
+				if shooter != null and shooter.unit_type == "archer":
+					vfx_layer.spawn_arrow(ev.from_pos, ev.to_pos, true)
 		if ev.text != "":
 			_add_log("[%s] %s" % [ev.type, ev.text])
 	if state.victory_tribe_id >= 0:

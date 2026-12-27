@@ -4,6 +4,7 @@ extends Node2D
 var _effects: Array[Dictionary] = []
 var _popups: Array[Dictionary] = []
 var _font: Font = null
+var _arrow_tex: Texture2D = null
 
 
 func _ready() -> void:
@@ -56,11 +57,37 @@ func _play_sfx_for_tag(tag: String) -> void:
 		"void": AudioManager.play("void")
 		"frost": AudioManager.play("frost")
 		"judgment": AudioManager.play("judgment")
-		"slash", "overwatch": AudioManager.play("slash")
+		"slash", "arrow", "overwatch": AudioManager.play("slash")
+
+
+func spawn_arrow(from_cell: Vector2i, to_cell: Vector2i, is_ember: bool = false) -> void:
+	if from_cell.x < 0 or to_cell.x < 0 or from_cell == to_cell:
+		return
+	var p0 := IsoGrid.grid_to_diamond_center(from_cell) + Vector2(0.0, -14.0)
+	var p1 := IsoGrid.grid_to_diamond_center(to_cell) + Vector2(0.0, -12.0)
+	var d := to_cell - from_cell
+	var sx := d.x - d.y
+	var sy := d.x + d.y
+	var dir_idx := (1 if sx >= 0 else 0) if sy >= 0 else (3 if sx >= 0 else 2)
+	var dist := p0.distance_to(p1)
+	_effects.append({
+		"kind": "arrow_proj",
+		"p0": p0,
+		"p1": p1,
+		"dir_idx": dir_idx,
+		"arc_h": clampf(10.0 + dist * 0.08, 10.0, 26.0),
+		"ember": is_ember,
+		"t": 0.0,
+		"dur": clampf(0.22 + dist * 0.0012, 0.24, 0.40),
+	})
+	queue_redraw()
 
 
 func _spawn_vfx(kind: String, from_cell: Vector2i, to_cell: Vector2i) -> void:
 	if from_cell.x < 0 or to_cell.x < 0:
+		return
+	if kind == "arrow":
+		spawn_arrow(from_cell, to_cell, false)
 		return
 	_effects.append({
 		"kind": kind,
@@ -128,6 +155,22 @@ func _draw() -> void:
 				draw_arc(p1, 8.0 + 34.0 * prog, 0.0, TAU, 20, Color(1.0, 0.98, 0.90, alpha), 2.5)
 			"frost":
 				draw_arc(p1, 4.0 + 18.0 * prog, 0.0, TAU, 6, Color(0.50, 0.90, 1.0, alpha), 2.5)
+			"arrow_proj":
+				if _arrow_tex == null and ResourceLoader.exists("res://assets/sprites/vfx/arrow_4dir.png"):
+					_arrow_tex = load("res://assets/sprites/vfx/arrow_4dir.png") as Texture2D
+				var arc_y := -sin(prog * PI) * float(fx.get("arc_h", 14.0))
+				var pos := p0.lerp(p1, prog) + Vector2(0.0, arc_y)
+				var is_ember := bool(fx.get("ember", false))
+				if _arrow_tex != null:
+					var fw := float(_arrow_tex.get_width()) / 4.0
+					var fh := float(_arrow_tex.get_height())
+					var dir_idx := clampi(int(fx.get("dir_idx", 0)), 0, 3)
+					var mod := Color(1.0, 0.72, 0.34, 1.0) if is_ember else Color.WHITE
+					draw_texture_rect_region(_arrow_tex, Rect2((pos - Vector2(fw * 0.5, fh * 0.5)).round(), Vector2(fw, fh)), Rect2(float(dir_idx) * fw, 0.0, fw, fh), mod)
+				else:
+					draw_line(pos, pos - (p1 - p0).normalized() * 8.0, Color.WHITE, 2.0)
+				if is_ember:
+					draw_circle(pos, 3.0, Color(1.0, 0.48, 0.10, 0.75))
 			_:
 				draw_line(p0, p1, Color(1.0, 1.0, 1.0, alpha), 2.0)
 

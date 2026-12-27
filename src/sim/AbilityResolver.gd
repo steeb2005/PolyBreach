@@ -131,7 +131,7 @@ static func execute_ability(state: GameState, unit: UnitSim, target_pos: Vector2
 
 		"ember_arrow", "ember_torch":
 			var dmg := 1 + bonus
-			events.append(SimEvent.make("VFX", unit.pos, target_pos, dmg, "fire", "Ember!"))
+			events.append(SimEvent.make("VFX", unit.pos, target_pos, dmg, "fire", "Ember!", unit.id))
 			var targets: Array[Vector2i] = [target_pos]
 			if unit.has_upgrade("ember_line2") and dir != Vector2i.ZERO:
 				var next_t := target_pos + dir
