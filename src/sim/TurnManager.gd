@@ -301,92 +301,100 @@ static func recover_or_heal_unit(state: GameState, unit_id: int, events: Array[S
 	return true
 
 
-static func execute_telegraphs(state: GameState, events: Array[SimEvent]) -> void:
-	# Collect all live units with active telegraphs sorted by priority
+static func get_telegraph_actors(state: GameState) -> Array[UnitSim]:
 	var actors: Array[UnitSim] = []
 	for u in state.units:
 		if u.alive and u.telegraph != null:
 			actors.append(u)
 	actors.sort_custom(func(a: UnitSim, b: UnitSim) -> bool: return a.telegraph.priority < b.telegraph.priority)
+	return actors
 
-	for u in actors:
-		if not u.alive or u.telegraph == null:
-			continue
-		var tg := u.telegraph
-		var t := state.get_tile(u.pos)
-		if tg.cancelled or u.frozen or u.stunned or (t != null and t.has_smoke()):
-			events.append(SimEvent.make("TELEGRAPH_CANCEL", u.pos, u.pos, 0, "cancel", "Blocked!", u.id))
-			u.telegraph = null
-			continue
 
-		var cells := tg.get_target_cells(u.pos, state.width, state.height)
-		events.append(SimEvent.make("TELEGRAPH_FIRE", u.pos, cells[0] if cells.size() > 0 else u.pos, tg.damage, tg.kind, tg.label, u.id))
+static func execute_telegraphs(state: GameState, events: Array[SimEvent]) -> void:
+	for u in get_telegraph_actors(state):
+		execute_single_telegraph(state, u.id, events)
 
-		match tg.kind:
-			"directional_melee":
-				for cp in cells:
-					var victim := state.get_unit_at(cp)
-					if victim != null and victim.alive:
-						DisplacementResolver.apply_flat_damage(state, victim, tg.damage, u.tribe_id, events, false, false, u)
-						if victim.alive and tg.push > 0:
-							DisplacementResolver.push_unit(state, victim, tg.direction, tg.push, u, events)
-					else:
-						var ct := state.get_tile(cp)
-						if ct != null and ct.building != "":
-							DisplacementResolver.damage_building(state, cp, 1, events)
 
-			"directional_ignite":
-				for cp in cells:
-					var victim := state.get_unit_at(cp)
-					if victim != null and victim.alive:
-						DisplacementResolver.apply_flat_damage(state, victim, tg.damage, u.tribe_id, events, true, false, u)
-					DisplacementResolver.ignite_tile(state, cp, events, u.tribe_id)
-
-			"directional_line":
-				for cp in cells:
-					var victim := state.get_unit_at(cp)
-					if victim != null and victim.alive:
-						DisplacementResolver.apply_flat_damage(state, victim, tg.damage, u.tribe_id, events, true, false, u)
-					DisplacementResolver.ignite_tile(state, cp, events, u.tribe_id)
-
-			"lobbed_offset":
-				for cp in cells:
-					var victim := state.get_unit_at(cp)
-					if victim != null and victim.alive:
-						DisplacementResolver.apply_flat_damage(state, victim, tg.damage, u.tribe_id, events, false, false, u)
-					else:
-						var ct := state.get_tile(cp)
-						if ct != null and ct.building != "":
-							DisplacementResolver.damage_building(state, cp, 1, events)
-					# Knockback orthogonal neighbors away from impact
-					for od: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-						var adj := state.get_unit_at(cp + od)
-						if adj != null and adj.alive:
-							DisplacementResolver.push_unit(state, adj, od, 1, u, events)
-
-			"radial_slam":
-				for cp in cells:
-					var dir := cp - u.pos
-					var victim := state.get_unit_at(cp)
-					if victim != null and victim.alive:
-						DisplacementResolver.apply_flat_damage(state, victim, tg.damage, u.tribe_id, events, false, false, u)
-						if victim.alive and tg.push > 0:
-							DisplacementResolver.push_unit(state, victim, dir, tg.push, u, events)
-					else:
-						var ct := state.get_tile(cp)
-						if ct != null and ct.building != "":
-							DisplacementResolver.damage_building(state, cp, 1, events)
-
-			"pull_beam":
-				for cp in cells:
-					var victim := state.get_unit_at(cp)
-					if victim != null and victim.alive:
-						DisplacementResolver.apply_flat_damage(state, victim, tg.damage, u.tribe_id, events, false, false, u)
-						if victim.alive and tg.pull > 0:
-							DisplacementResolver.push_unit(state, victim, -tg.direction, tg.pull, u, events)
-						break
-
+static func execute_single_telegraph(state: GameState, actor_id: int, events: Array[SimEvent]) -> bool:
+	var u := state.get_unit_by_id(actor_id)
+	if u == null or not u.alive or u.telegraph == null:
+		return false
+	var tg := u.telegraph
+	var t := state.get_tile(u.pos)
+	if tg.cancelled or u.frozen or u.stunned or (t != null and t.has_smoke()):
+		events.append(SimEvent.make("TELEGRAPH_CANCEL", u.pos, u.pos, 0, "cancel", "Blocked!", u.id))
 		u.telegraph = null
+		return true
+
+	var cells := tg.get_target_cells(u.pos, state.width, state.height)
+	events.append(SimEvent.make("TELEGRAPH_FIRE", u.pos, cells[0] if cells.size() > 0 else u.pos, tg.damage, tg.kind, tg.label, u.id))
+
+	match tg.kind:
+		"directional_melee":
+			for cp in cells:
+				var victim := state.get_unit_at(cp)
+				if victim != null and victim.alive:
+					DisplacementResolver.apply_flat_damage(state, victim, tg.damage, u.tribe_id, events, false, false, u)
+					if victim.alive and tg.push > 0:
+						DisplacementResolver.push_unit(state, victim, tg.direction, tg.push, u, events)
+				else:
+					var ct := state.get_tile(cp)
+					if ct != null and ct.building != "":
+						DisplacementResolver.damage_building(state, cp, 1, events)
+
+		"directional_ignite":
+			for cp in cells:
+				var victim := state.get_unit_at(cp)
+				if victim != null and victim.alive:
+					DisplacementResolver.apply_flat_damage(state, victim, tg.damage, u.tribe_id, events, true, false, u)
+				DisplacementResolver.ignite_tile(state, cp, events, u.tribe_id)
+
+		"directional_line":
+			for cp in cells:
+				var victim := state.get_unit_at(cp)
+				if victim != null and victim.alive:
+					DisplacementResolver.apply_flat_damage(state, victim, tg.damage, u.tribe_id, events, true, false, u)
+				DisplacementResolver.ignite_tile(state, cp, events, u.tribe_id)
+
+		"lobbed_offset":
+			for cp in cells:
+				var victim := state.get_unit_at(cp)
+				if victim != null and victim.alive:
+					DisplacementResolver.apply_flat_damage(state, victim, tg.damage, u.tribe_id, events, false, false, u)
+				else:
+					var ct := state.get_tile(cp)
+					if ct != null and ct.building != "":
+						DisplacementResolver.damage_building(state, cp, 1, events)
+				# Knockback orthogonal neighbors away from impact
+				for od: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var adj := state.get_unit_at(cp + od)
+					if adj != null and adj.alive:
+						DisplacementResolver.push_unit(state, adj, od, 1, u, events)
+
+		"radial_slam":
+			for cp in cells:
+				var dir := cp - u.pos
+				var victim := state.get_unit_at(cp)
+				if victim != null and victim.alive:
+					DisplacementResolver.apply_flat_damage(state, victim, tg.damage, u.tribe_id, events, false, false, u)
+					if victim.alive and tg.push > 0:
+						DisplacementResolver.push_unit(state, victim, dir, tg.push, u, events)
+				else:
+					var ct := state.get_tile(cp)
+					if ct != null and ct.building != "":
+						DisplacementResolver.damage_building(state, cp, 1, events)
+
+		"pull_beam":
+			for cp in cells:
+				var victim := state.get_unit_at(cp)
+				if victim != null and victim.alive:
+					DisplacementResolver.apply_flat_damage(state, victim, tg.damage, u.tribe_id, events, false, false, u)
+					if victim.alive and tg.pull > 0:
+						DisplacementResolver.push_unit(state, victim, -tg.direction, tg.pull, u, events)
+					break
+
+	u.telegraph = null
+	return true
 
 
 static func check_victory(state: GameState, events: Array[SimEvent]) -> int:

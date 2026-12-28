@@ -4,6 +4,7 @@ var _size_opt: OptionButton
 var _tribes_opt: OptionButton
 var _seed_edit: LineEdit
 var _hotseat_chk: CheckBox
+var _speed_opt: OptionButton
 
 
 func _ready() -> void:
@@ -119,6 +120,7 @@ func _build_menu() -> void:
 	_size_opt.add_item("14 × 14 (Duel)", 14)
 	_size_opt.add_item("16 × 16 (Standard)", 16)
 	_size_opt.add_item("20 × 20 (Grand)", 20)
+	_size_opt.add_item("30 × 30 (Epic)", 30)
 	cfg_grid.add_child(_size_opt)
 
 	_add_lbl(cfg_grid, "Houses:")
@@ -138,6 +140,19 @@ func _build_menu() -> void:
 	_hotseat_chk = CheckBox.new()
 	_hotseat_chk.text = "2P Local Hotseat"
 	cfg_grid.add_child(_hotseat_chk)
+
+	_add_lbl(cfg_grid, "Turn Speed:")
+	_speed_opt = OptionButton.new()
+	var cur_spd := MainGame.get_turn_speed()
+	for i in range(MainGame.TURN_SPEED_ORDER.size()):
+		var sid: String = MainGame.TURN_SPEED_ORDER[i]
+		_speed_opt.add_item(str(MainGame.TURN_SPEED_LABELS[sid]), i)
+		if sid == cur_spd:
+			_speed_opt.select(i)
+	_speed_opt.item_selected.connect(func(idx: int) -> void:
+		MainGame.set_turn_speed(MainGame.TURN_SPEED_ORDER[idx])
+	)
+	cfg_grid.add_child(_speed_opt)
 
 	v.add_child(UiTheme.make_gothic_divider("Choose Chronicle"))
 

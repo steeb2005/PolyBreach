@@ -6,39 +6,45 @@ extends RefCounted
 static func run_mob_phase(state: GameState, events: Array[SimEvent]) -> void:
 	var mobs := state.get_neutral_mobs()
 	for mob in mobs:
-		if not mob.alive:
-			continue
-		if mob.frozen:
-			# Skip this turn's move/telegraph and thaw for next round
-			mob.frozen = false
-			events.append(SimEvent.make("UNFREEZE", mob.pos, mob.pos, 0, "frost", "Thawed", mob.id))
-			continue
-		if mob.stunned:
-			mob.stunned = false
-			continue
-
-		mob.moved_this_turn = false
-		mob.acted_this_turn = false
-		mob.telegraph = null
-
-		# Find nearest player unit or player building within aggro radius (5 tiles)
-		var target_pos := _find_best_aggro_target(state, mob, 5)
-		if target_pos == Vector2i(-1, -1):
-			continue
-
-		# Move closer if not yet in ideal telegraph range
-		var cur_dist := absi(target_pos.x - mob.pos.x) + absi(target_pos.y - mob.pos.y)
-		var desired_rng := mob.attack_range
-		if cur_dist > desired_rng:
-			var best_step := _choose_step_toward(state, mob, target_pos)
-			if best_step != mob.pos:
-				var old := mob.pos
-				mob.face_toward(best_step - old)
-				mob.pos = best_step
-				mob.moved_this_turn = true
-				events.append(SimEvent.make("MOVE", old, best_step, 1, "mob_move", "", mob.id))
-
+		run_mob_unit_step(state, mob.id, events)
 	plan_mob_telegraphs(state, events)
+
+
+static func run_mob_unit_step(state: GameState, mob_id: int, events: Array[SimEvent]) -> bool:
+	var mob := state.get_unit_by_id(mob_id)
+	if mob == null or not mob.alive or not mob.is_mob:
+		return false
+	if mob.frozen:
+		# Skip this turn's move/telegraph and thaw for next round
+		mob.frozen = false
+		events.append(SimEvent.make("UNFREEZE", mob.pos, mob.pos, 0, "frost", "Thawed", mob.id))
+		return true
+	if mob.stunned:
+		mob.stunned = false
+		return false
+
+	mob.moved_this_turn = false
+	mob.acted_this_turn = false
+	mob.telegraph = null
+
+	# Find nearest player unit or player building within aggro radius (5 tiles)
+	var target_pos := _find_best_aggro_target(state, mob, 5)
+	if target_pos == Vector2i(-1, -1):
+		return false
+
+	# Move closer if not yet in ideal telegraph range
+	var cur_dist := absi(target_pos.x - mob.pos.x) + absi(target_pos.y - mob.pos.y)
+	var desired_rng := mob.attack_range
+	if cur_dist > desired_rng:
+		var best_step := _choose_step_toward(state, mob, target_pos)
+		if best_step != mob.pos:
+			var old := mob.pos
+			mob.face_toward(best_step - old)
+			mob.pos = best_step
+			mob.moved_this_turn = true
+			events.append(SimEvent.make("MOVE", old, best_step, 1, "mob_move", "", mob.id))
+			return true
+	return false
 
 
 static func plan_mob_telegraphs(state: GameState, events: Array[SimEvent]) -> void:

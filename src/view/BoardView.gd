@@ -20,6 +20,8 @@ var _threatened_cells: Dictionary = {}
 var _attacker_cells: Dictionary = {}
 var _last_fire_frame: int = 0
 var _has_burning_forest: bool = false
+var _last_water_frame: int = 0
+var _has_water: bool = false
 var _prev_state_ref: GameState = null
 var _prev_reveal_tribe: int = -1
 var _prev_revealed: Dictionary = {}
@@ -124,6 +126,22 @@ func clear_impact_holds() -> void:
 	_impact_holds.clear()
 
 
+func trigger_walk_anim(unit_id: int, from_cell: Vector2i, to_cell: Vector2i, dur: float = 0.28) -> void:
+	if unit_id < 0:
+		return
+	if dur <= 0.01:
+		return
+	_unit_anims[unit_id] = {
+		"kind": "walk_slide",
+		"from": from_cell,
+		"to": to_cell,
+		"t": 0.0,
+		"dur": dur,
+	}
+	_dynamic_layer.queue_redraw()
+	_red_outline_layer.queue_redraw()
+
+
 func trigger_advance_anim(unit_id: int, from_cell: Vector2i, to_cell: Vector2i, atk_dur: float = 0.50, slide_dur: float = 0.28) -> void:
 	if unit_id < 0:
 		return
@@ -170,10 +188,17 @@ func _process(delta: float) -> void:
 	if state == null:
 		return
 	_anim_time += delta
+	var redraw_static := false
 	if _has_burning_forest:
 		var ff := int(floor(_anim_time * 3.0)) % 2
 		if ff != _last_fire_frame:
-			_static_layer.queue_redraw()
+			redraw_static = true
+	if _has_water:
+		var wf := int(floor(_anim_time * 2.2)) % 4
+		if wf != _last_water_frame:
+			redraw_static = true
+	if redraw_static:
+		_static_layer.queue_redraw()
 	var animating := false
 	if not _fog_clear_anims.is_empty():
 		animating = true
@@ -253,8 +278,11 @@ func _draw_static_board() -> void:
 
 	var fog_tex := _get_tex("tiles/fog_0.png")
 	var fire_frame := int(floor(_anim_time * 3.0)) % 2
+	var water_frame := int(floor(_anim_time * 2.2)) % 4
 	_last_fire_frame = fire_frame
+	_last_water_frame = water_frame
 	_has_burning_forest = false
+	_has_water = false
 
 	for s in range(w + h - 1):
 		for r in range(h):
@@ -281,7 +309,9 @@ func _draw_static_board() -> void:
 
 			if tile.terrain == "burning_forest":
 				_has_burning_forest = true
-			var tile_tex := _get_terrain_tex(tile, fire_frame)
+			elif tile.terrain == "water":
+				_has_water = true
+			var tile_tex := _get_terrain_tex(tile, fire_frame, water_frame)
 			if tile_tex != null:
 				_static_layer.draw_texture(tile_tex, origin)
 
@@ -310,7 +340,7 @@ func _draw_static_board() -> void:
 				if vtex != null:
 					_static_layer.draw_texture_rect(vtex, Rect2(origin, tile_sz), false)
 			elif tile.building != "":
-				var btex := _get_tex("structures/%s.png" % tile.building)
+				var btex := _get_building_tex(tile)
 				if btex != null:
 					_static_layer.draw_texture_rect(btex, Rect2(origin, tile_sz), false)
 			elif tile.ruin != "" and not tile.ruin_claimed:
@@ -350,7 +380,7 @@ func _draw_red_outlines() -> void:
 		if city != null:
 			struct_tex = _get_city_tex(city)
 		elif tile != null and tile.building != "":
-			struct_tex = _get_tex("structures/%s.png" % tile.building)
+			struct_tex = _get_building_tex(tile)
 		elif tile != null and tile.is_village:
 			struct_tex = _get_tex("structures/village.png")
 		if struct_tex != null:
@@ -570,6 +600,10 @@ func _get_unit_foot(u: UnitSim) -> Vector2:
 	if _impact_holds.has(u.id):
 		return IsoGrid.grid_to_unit_foot(_impact_holds[u.id]["pos"])
 	var active_anim: Dictionary = _unit_anims.get(u.id, {})
+	if not active_anim.is_empty() and str(active_anim["kind"]) == "walk_slide":
+		var p := clampf(float(active_anim["t"]) / maxf(float(active_anim["dur"]), 0.001), 0.0, 1.0)
+		var eased := 1.0 - (1.0 - p) * (1.0 - p)
+		return IsoGrid.grid_to_unit_foot(active_anim["from"]).lerp(IsoGrid.grid_to_unit_foot(active_anim["to"]), eased)
 	if not active_anim.is_empty() and str(active_anim["kind"]) == "attack_advance":
 		var t := float(active_anim["t"])
 		var atk_dur := float(active_anim["atk_dur"])
@@ -602,6 +636,9 @@ func _get_unit_draw_info(u: UnitSim) -> Dictionary:
 			var slide_dur := maxf(float(active_anim["slide_dur"]), 0.001)
 			var sp := clampf((t - atk_dur) / slide_dur, 0.0, 1.0)
 			hop_y = -sin(sp * PI) * 5.0
+	elif anim_kind == "walk_slide":
+		var wp := clampf(float(active_anim["t"]) / maxf(float(active_anim["dur"]), 0.001), 0.0, 1.0)
+		hop_y = -sin(wp * PI) * 4.0
 	elif anim_kind == "attack":
 		is_attack = true
 		atk_prog = clampf(float(active_anim["t"]) / maxf(float(active_anim["dur"]), 0.001), 0.0, 0.999)
@@ -690,14 +727,14 @@ func _get_city_tex(city: CitySim) -> Texture2D:
 	return _get_tex("structures/city_l%d.png" % lvl)
 
 
-func _get_terrain_tex(tile: TileDataSim, fire_frame: int) -> Texture2D:
+func _get_terrain_tex(tile: TileDataSim, fire_frame: int, water_frame: int) -> Texture2D:
 	match tile.terrain:
 		"field": return _get_tex("tiles/field_%d.png" % _get_field_variant(tile))
 		"forest": return _get_tex("tiles/forest_%d.png" % (tile.variant % 3))
 		"burning_forest": return _get_tex("tiles/burning_forest_%d.png" % fire_frame)
 		"mountain": return _get_tex("tiles/mountain_%d.png" % (tile.variant % 2))
 		"desert": return _get_tex("tiles/desert_%d.png" % (tile.variant % 2))
-		"water": return _get_tex("tiles/water_%d.png" % (tile.variant % 2))
+		"water": return _get_tex("tiles/water_%d.png" % water_frame)
 		"beach": return _get_tex("tiles/beach_%d.png" % _get_beach_dir_variant(tile))
 		_: return _get_tex("tiles/%s_0.png" % tile.terrain)
 
@@ -729,6 +766,40 @@ func _get_beach_dir_variant(tile: TileDataSim) -> int:
 		if nt != null and nt.terrain in ["ice", "cracked_ice"]:
 			return i
 	return tile.variant % 4
+
+
+func _get_building_tex(tile: TileDataSim) -> Texture2D:
+	if tile.building == "port":
+		return _get_tex("structures/port_%d.png" % _get_port_dir_variant(tile))
+	return _get_tex("structures/%s.png" % tile.building)
+
+
+func _get_port_dir_variant(tile: TileDataSim) -> int:
+	# Ladder/water end faces direction i: 0=SE(+x), 1=SW(+y), 2=NW(-x), 3=NE(-y)
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
+	if tile.terrain != "water":
+		# Port on beach/land: face adjacent water first, then frozen ice
+		for i in range(4):
+			var nt := state.get_tile(tile.pos + dirs[i])
+			if nt != null and nt.terrain == "water":
+				return i
+		for i in range(4):
+			var nt := state.get_tile(tile.pos + dirs[i])
+			if nt != null and nt.terrain in ["ice", "cracked_ice"]:
+				return i
+		return 0
+	# Port on water: anchor to adjacent land behind us, point ladder out toward open water
+	for i in range(4):
+		var back := state.get_tile(tile.pos - dirs[i])
+		var front := state.get_tile(tile.pos + dirs[i])
+		if back != null and not (back.terrain in ["water", "ice", "cracked_ice", "void"]):
+			if front != null and front.terrain == "water":
+				return i
+	for i in range(4):
+		var back := state.get_tile(tile.pos - dirs[i])
+		if back != null and not (back.terrain in ["water", "ice", "cracked_ice", "void"]):
+			return i
+	return 0
 
 
 func _is_road_connectable(cell: Vector2i, city_by_pos: Dictionary) -> bool:

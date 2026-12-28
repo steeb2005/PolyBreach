@@ -80,13 +80,8 @@ static func generate_match(grid_size: int = 14, mode: String = "domination", see
 			elif t.terrain == "water" and rng.randf() < 0.25:
 				t.resource = "fish"
 
-	# 3. Place Tribe Capitals symmetrically & ensure rich starting rings
-	var spawn_anchors: Array[Vector2i] = [
-		Vector2i(2, 2),
-		Vector2i(grid_size - 3, grid_size - 3),
-		Vector2i(grid_size - 3, 2),
-		Vector2i(2, grid_size - 3),
-	]
+	# 3. Place Tribe Capitals at randomized, reasonably-spaced positions & ensure rich starting rings
+	var spawn_anchors := _pick_spawn_anchors(grid_size, tribe_count, rng)
 
 	for i in range(tribe_count):
 		var anchor := spawn_anchors[i]
@@ -187,6 +182,57 @@ static func generate_match(grid_size: int = 14, mode: String = "domination", see
 	MobAI.plan_mob_telegraphs(s, dummy_ev)
 
 	return s
+
+
+static func _pick_spawn_anchors(grid_size: int, tribe_count: int, rng: RandomNumberGenerator) -> Array[Vector2i]:
+	var lo := 2
+	var hi := grid_size - 3
+	var min_dist: int = maxi(6, int(round(float(grid_size) * (0.65 if tribe_count <= 2 else 0.56))))
+	var max_dist: int = maxi(min_dist + 4, int(round(float(grid_size) * 1.15)))
+
+	# Try full randomized placement with relaxed min_dist passes if a tight map needs extra room
+	for relax in range(3):
+		var cur_min := maxi(5, min_dist - relax)
+		for _trial in range(80):
+			var chosen: Array[Vector2i] = []
+			chosen.append(Vector2i(rng.randi_range(lo, hi), rng.randi_range(lo, hi)))
+			var ok_all := true
+			for _t in range(1, tribe_count):
+				var found := false
+				for _attempt in range(120):
+					var cand := Vector2i(rng.randi_range(lo, hi), rng.randi_range(lo, hi))
+					var valid := true
+					for prev in chosen:
+						var d := absi(cand.x - prev.x) + absi(cand.y - prev.y)
+						if d < cur_min:
+							valid = false
+							break
+						if tribe_count == 2 and relax == 0 and d > max_dist:
+							valid = false
+							break
+					if valid:
+						chosen.append(cand)
+						found = true
+						break
+				if not found:
+					ok_all = false
+					break
+			if ok_all and chosen.size() == tribe_count:
+				return chosen
+
+	# Fallback: shuffled corner anchors so the player still spawns on a random side
+	var corners: Array[Vector2i] = [
+		Vector2i(lo, lo),
+		Vector2i(hi, hi),
+		Vector2i(hi, lo),
+		Vector2i(lo, hi),
+	]
+	for i in range(corners.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp := corners[i]
+		corners[i] = corners[j]
+		corners[j] = tmp
+	return corners
 
 
 static func _clear_safe_starting_ring(s: GameState, center: Vector2i, rng: RandomNumberGenerator) -> void:

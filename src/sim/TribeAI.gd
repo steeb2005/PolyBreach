@@ -8,6 +8,16 @@ static func run_tribe_turn(state: GameState, tribe_id: int, events: Array[SimEve
 	var tr := state.get_tribe(tribe_id)
 	if tr == null or tr.eliminated:
 		return
+	run_tribe_economy(state, tribe_id, events)
+	for u in state.get_tribe_units(tribe_id):
+		if u.alive:
+			run_tribe_unit_step(state, tribe_id, u.id, events)
+
+
+static func run_tribe_economy(state: GameState, tribe_id: int, events: Array[SimEvent]) -> void:
+	var tr := state.get_tribe(tribe_id)
+	if tr == null or tr.eliminated:
+		return
 
 	# 1. Resolve any pending city level-up choices
 	for c in state.get_tribe_cities(tribe_id):
@@ -52,76 +62,76 @@ static func run_tribe_turn(state: GameState, tribe_id: int, events: Array[SimEve
 					EconomySystem.train_unit(state, c.id, ut, events)
 					break
 
-	# 5. Move & act with every unit
-	var my_units := state.get_tribe_units(tribe_id)
-	for u in my_units:
-		if not u.alive:
-			continue
 
-		# Claim Ruin or capture Village/City if standing on one
-		if TurnManager.claim_ruin_or_capture(state, u.id, events):
-			continue
+static func run_tribe_unit_step(state: GameState, tribe_id: int, unit_id: int, events: Array[SimEvent]) -> void:
+	var u := state.get_unit_by_id(unit_id)
+	if u == null or not u.alive or u.tribe_id != tribe_id:
+		return
 
-		# Try moving toward high-value objective (enemy city, village, ruin, relic, or enemy unit)
-		if u.can_move():
-			var goal := _find_strategic_goal(state, u)
-			if goal != Vector2i(-1, -1):
-				var reachable := MovementResolver.get_reachable_tiles(state, u)
-				var best_p := u.pos
-				var best_d := absi(goal.x - u.pos.x) + absi(goal.y - u.pos.y)
-				for rp in reachable:
-					var rt := state.get_tile(rp)
-					if rt.is_burning():
-						continue
-					var d := absi(goal.x - rp.x) + absi(goal.y - rp.y)
-					if d < best_d:
-						best_d = d
-						best_p = rp
-				if best_p != u.pos:
-					TurnManager.move_unit(state, u.id, best_p, events)
-					if not u.alive:
-						continue
-					if TurnManager.claim_ruin_or_capture(state, u.id, events):
-						continue
+	# Claim Ruin or capture Village/City if standing on one
+	if TurnManager.claim_ruin_or_capture(state, u.id, events):
+		return
 
-		# Use Relic/Awakened ability if a strong target is available
-		if u.can_use_ability():
-			var atargets := AbilityResolver.get_valid_targets(state, u)
-			var best_t := Vector2i(-1, -1)
-			var best_val := 0
-			for tp in atargets:
-				var prev := PreviewEngine.preview_ability(state, u.id, tp)
-				if not prev.get("valid", false):
+	# Try moving toward high-value objective (enemy city, village, ruin, relic, or enemy unit)
+	if u.can_move():
+		var goal := _find_strategic_goal(state, u)
+		if goal != Vector2i(-1, -1):
+			var reachable := MovementResolver.get_reachable_tiles(state, u)
+			var best_p := u.pos
+			var best_d := absi(goal.x - u.pos.x) + absi(goal.y - u.pos.y)
+			for rp in reachable:
+				var rt := state.get_tile(rp)
+				if rt.is_burning():
 					continue
-				var val := (prev["damages"] as Array).size() * 2 + (prev["deaths"] as Array).size() * 6 + (prev["bumps"] as Array).size() * 3
-				if val > best_val:
-					best_val = val
-					best_t = tp
-			if best_t != Vector2i(-1, -1):
-				AbilityResolver.execute_ability(state, u, best_t, events)
-				continue
+				var d := absi(goal.x - rp.x) + absi(goal.y - rp.y)
+				if d < best_d:
+					best_d = d
+					best_p = rp
+			if best_p != u.pos:
+				TurnManager.move_unit(state, u.id, best_p, events)
+				if not u.alive:
+					return
+				if TurnManager.claim_ruin_or_capture(state, u.id, events):
+					return
 
-		# Otherwise execute best standard attack
-		if u.can_standard_attack():
-			var targets := MovementResolver.get_standard_attack_targets(state, u)
-			var best_atk := Vector2i(-1, -1)
-			var best_score := -999
-			for tp in targets:
-				var target_u := state.get_unit_at(tp)
-				if target_u == null:
-					continue
-				var clash := CombatMath.compute_standard_clash(state, u, target_u)
-				var sc := int(clash["damage"]) * 3 - int(clash["retaliation"]) * 2 + (10 if clash["kills_defender"] else 0)
-				if sc > best_score:
-					best_score = sc
-					best_atk = tp
-			if best_atk != Vector2i(-1, -1) and best_score >= 0:
-				TurnManager.standard_attack(state, u.id, best_atk, events)
+	# Use Relic/Awakened ability if a strong target is available
+	if u.can_use_ability():
+		var atargets := AbilityResolver.get_valid_targets(state, u)
+		var best_t := Vector2i(-1, -1)
+		var best_val := 0
+		for tp in atargets:
+			var prev := PreviewEngine.preview_ability(state, u.id, tp)
+			if not prev.get("valid", false):
 				continue
+			var val := (prev["damages"] as Array).size() * 2 + (prev["deaths"] as Array).size() * 6 + (prev["bumps"] as Array).size() * 3
+			if val > best_val:
+				best_val = val
+				best_t = tp
+		if best_t != Vector2i(-1, -1):
+			AbilityResolver.execute_ability(state, u, best_t, events)
+			return
 
-		# Heal if wounded and didn't move
-		if u.hp < u.max_hp / 2:
-			TurnManager.recover_or_heal_unit(state, u.id, events)
+	# Otherwise execute best standard attack
+	if u.can_standard_attack():
+		var targets := MovementResolver.get_standard_attack_targets(state, u)
+		var best_atk := Vector2i(-1, -1)
+		var best_score := -999
+		for tp in targets:
+			var target_u := state.get_unit_at(tp)
+			if target_u == null:
+				continue
+			var clash := CombatMath.compute_standard_clash(state, u, target_u)
+			var sc := int(clash["damage"]) * 3 - int(clash["retaliation"]) * 2 + (10 if clash["kills_defender"] else 0)
+			if sc > best_score:
+				best_score = sc
+				best_atk = tp
+		if best_atk != Vector2i(-1, -1) and best_score >= 0:
+			TurnManager.standard_attack(state, u.id, best_atk, events)
+			return
+
+	# Heal if wounded and didn't move
+	if u.hp < u.max_hp / 2:
+		TurnManager.recover_or_heal_unit(state, u.id, events)
 
 
 static func _find_strategic_goal(state: GameState, u: UnitSim) -> Vector2i:

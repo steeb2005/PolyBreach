@@ -1,6 +1,24 @@
 class_name MainGame
 extends Node2D
 
+const SETTINGS_PATH := "user://settings.cfg"
+const TURN_SPEED_ORDER: Array[String] = ["slow", "normal", "fast", "instant"]
+const TURN_SPEED_LABELS := {
+	"slow": "Slow",
+	"normal": "Normal",
+	"fast": "Fast",
+	"instant": "Instant",
+}
+const TURN_SPEED_DELAYS := {
+	"slow": { "move": 0.52, "slide": 0.38, "attack": 0.78, "phase": 0.60, "telegraph": 0.72 },
+	"normal": { "move": 0.28, "slide": 0.22, "attack": 0.46, "phase": 0.34, "telegraph": 0.45 },
+	"fast": { "move": 0.13, "slide": 0.11, "attack": 0.22, "phase": 0.16, "telegraph": 0.20 },
+	"instant": { "move": 0.0, "slide": 0.0, "attack": 0.0, "phase": 0.0, "telegraph": 0.0 },
+}
+
+static var turn_speed: String = "normal"
+static var _settings_loaded: bool = false
+
 static var pending_config: Dictionary = {
 	"mode": "domination",
 	"grid_size": 14,
@@ -8,6 +26,28 @@ static var pending_config: Dictionary = {
 	"hotseat": false,
 	"num_tribes": 2,
 }
+
+
+static func get_turn_speed() -> String:
+	if not _settings_loaded:
+		_settings_loaded = true
+		var cf := ConfigFile.new()
+		if cf.load(SETTINGS_PATH) == OK:
+			var loaded := str(cf.get_value("gameplay", "turn_speed", "normal"))
+			if loaded in TURN_SPEED_ORDER:
+				turn_speed = loaded
+	return turn_speed
+
+
+static func set_turn_speed(speed: String) -> void:
+	if not (speed in TURN_SPEED_ORDER):
+		return
+	turn_speed = speed
+	_settings_loaded = true
+	var cf := ConfigFile.new()
+	cf.load(SETTINGS_PATH)
+	cf.set_value("gameplay", "turn_speed", speed)
+	cf.save(SETTINGS_PATH)
 
 var state: GameState = null
 var undo_mgr: UndoManager = UndoManager.new()
@@ -25,6 +65,7 @@ var score_plaque_lbl: Label
 var banner_lbl: Label
 var log_lbl: Label
 var undo_btn: Button
+var speed_btn: Button
 var end_turn_btn: Button
 var selection_panel: SelectionPanel
 var tech_modal: TechTreeModal
@@ -39,6 +80,8 @@ var _log_lines: Array[String] = []
 var _banner_timer: float = 0.0
 var _right_click_start: Vector2 = Vector2.ZERO
 var _next_impact_id: int = 1
+var _turn_playing: bool = false
+var _turn_seq_token: int = 0
 
 
 func _ready() -> void:
@@ -114,6 +157,13 @@ func _build_scene_tree() -> void:
 	UiTheme.style_button(dbg_btn, Color("1d2d36"), Color("2b4352"), UiTheme.COL_CYAN, UiTheme.COL_BRASS_DARK)
 	dbg_btn.pressed.connect(_toggle_debug_menu)
 	top_row.add_child(dbg_btn)
+
+	speed_btn = Button.new()
+	speed_btn.tooltip_text = "Click to cycle AI & Monster turn speed: Slow / Normal / Fast / Instant"
+	UiTheme.style_button(speed_btn, Color("292338"), Color("3c3452"), UiTheme.COL_GOLD, UiTheme.COL_BRASS_DARK)
+	speed_btn.pressed.connect(_cycle_turn_speed)
+	top_row.add_child(speed_btn)
+	_update_speed_btn_text()
 
 	end_turn_btn = Button.new()
 	end_turn_btn.text = "⚔ END TURN [Space]"
@@ -216,6 +266,9 @@ func _build_scene_tree() -> void:
 
 
 func _start_match(cfg: Dictionary) -> void:
+	_turn_seq_token += 1
+	_turn_playing = false
+	end_turn_btn.disabled = false
 	undo_mgr.clear()
 	vfx_layer.flush_all_impacts()
 	board_view.clear_impact_holds()
@@ -288,8 +341,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if tech_modal.visible:
 			return
+		if k == KEY_F1:
+			_toggle_debug_menu()
+			return
+		if _turn_playing:
+			return
 		match k:
-			KEY_F1: _toggle_debug_menu()
 			KEY_T: _open_tech_tree()
 			KEY_Z: _do_undo()
 			KEY_TAB: _cycle_ready_unit()
@@ -301,7 +358,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					_refresh_all()
 		return
 
-	if tech_modal.visible:
+	if tech_modal.visible or _turn_playing:
 		return
 
 	if event is InputEventMouseMotion:
@@ -522,8 +579,25 @@ func _cycle_ready_unit() -> void:
 	_refresh_all()
 
 
+func _cycle_turn_speed() -> void:
+	var cur := get_turn_speed()
+	var idx := TURN_SPEED_ORDER.find(cur)
+	var next_spd := TURN_SPEED_ORDER[(idx + 1) % TURN_SPEED_ORDER.size()]
+	set_turn_speed(next_spd)
+	_update_speed_btn_text()
+	AudioManager.play("click")
+	_add_log("Turn speed set to %s." % TURN_SPEED_LABELS[next_spd])
+
+
+func _update_speed_btn_text() -> void:
+	if speed_btn == null:
+		return
+	var cur := get_turn_speed()
+	speed_btn.text = "⏱ %s" % str(TURN_SPEED_LABELS.get(cur, "Normal"))
+
+
 func _on_end_turn() -> void:
-	if state == null or victory_modal.visible:
+	if state == null or victory_modal.visible or _turn_playing:
 		return
 	# Resolve any pending city level modals first
 	for c in state.get_tribe_cities(state.active_tribe_id):
@@ -534,9 +608,16 @@ func _on_end_turn() -> void:
 	undo_mgr.clear()
 	action_mode = "normal"
 	selected_unit_id = -1
-	var ev: Array[SimEvent] = []
 
-	# Advance to next tribe or finish round
+	if get_turn_speed() == "instant":
+		_run_end_turn_instant()
+		return
+
+	_run_end_turn_sequential()
+
+
+func _run_end_turn_instant() -> void:
+	var ev: Array[SimEvent] = []
 	var next_tid := state.active_tribe_id + 1
 	while next_tid < state.tribes.size():
 		var ntr := state.get_tribe(next_tid)
@@ -547,7 +628,6 @@ func _on_end_turn() -> void:
 				next_tid += 1
 				continue
 			else:
-				# Human hotseat handoff!
 				board_view.viewer_tribe_id = next_tid
 				overlay_view.viewer_tribe_id = next_tid
 				_handle_sim_events(ev)
@@ -559,7 +639,6 @@ func _on_end_turn() -> void:
 				return
 		next_tid += 1
 
-	# End-of-Round Phase 3: Execute Telegraphs -> Phase 4: Neutral Mobs move & lock new telegraphs!
 	TurnManager.execute_telegraphs(state, ev)
 	MobAI.run_mob_phase(state, ev)
 	state.turn += 1
@@ -570,13 +649,183 @@ func _on_end_turn() -> void:
 		victory_modal.open_for_state(state)
 		return
 
-	# Start Tribe 0's new turn (Phase 1 Upkeep + Burning Forest Hazard Tick!)
 	TurnManager.start_tribe_turn(state, 0, ev)
 	board_view.viewer_tribe_id = 0
 	overlay_view.viewer_tribe_id = 0
 	_handle_sim_events(ev)
 	_show_banner("TURN %d — %s" % [state.turn, state.get_tribe(0).name.to_upper()])
 	_refresh_all()
+
+
+func _run_end_turn_sequential() -> void:
+	_turn_seq_token += 1
+	var my_token := _turn_seq_token
+	_turn_playing = true
+	end_turn_btn.disabled = true
+	undo_btn.disabled = true
+	overlay_view.reachable_cells = []
+	overlay_view.attack_cells = []
+	overlay_view.ability_cells = []
+	overlay_view.preview_data = {}
+	overlay_view.queue_redraw()
+
+	var next_tid := state.active_tribe_id + 1
+	while next_tid < state.tribes.size():
+		if my_token != _turn_seq_token or not is_inside_tree():
+			return
+		var ntr := state.get_tribe(next_tid)
+		if ntr != null and not ntr.eliminated:
+			var econ_ev: Array[SimEvent] = []
+			TurnManager.start_tribe_turn(state, next_tid, econ_ev)
+			if ntr.is_ai:
+				_show_banner("TURN %d — %s" % [state.turn, ntr.name.to_upper()])
+				TribeAI.run_tribe_economy(state, next_tid, econ_ev)
+				_handle_sim_events(econ_ev)
+				_refresh_all()
+				var d_phase := float(TURN_SPEED_DELAYS[get_turn_speed()]["phase"])
+				if d_phase > 0.0:
+					await get_tree().create_timer(d_phase).timeout
+					if my_token != _turn_seq_token or not is_inside_tree():
+						return
+
+				var unit_ids: Array[int] = []
+				for u in state.get_tribe_units(next_tid):
+					if u.alive:
+						unit_ids.append(u.id)
+
+				for uid: int in unit_ids:
+					if my_token != _turn_seq_token or not is_inside_tree():
+						return
+					var u_ev: Array[SimEvent] = []
+					TribeAI.run_tribe_unit_step(state, next_tid, uid, u_ev)
+					if u_ev.is_empty():
+						continue
+					var wait_s := _play_step_events(u_ev)
+					if wait_s > 0.0:
+						await get_tree().create_timer(wait_s).timeout
+						if my_token != _turn_seq_token or not is_inside_tree():
+							return
+				next_tid += 1
+				continue
+			else:
+				_turn_playing = false
+				end_turn_btn.disabled = false
+				board_view.viewer_tribe_id = next_tid
+				overlay_view.viewer_tribe_id = next_tid
+				_handle_sim_events(econ_ev)
+				_show_banner("TURN %d — %s (PASS & PLAY)" % [state.turn, ntr.name.to_upper()])
+				var cs := state.get_tribe_cities(next_tid)
+				if not cs.is_empty():
+					cam.focus_cell(cs[0].pos)
+				_refresh_all()
+				return
+		next_tid += 1
+
+	# Phase 3: Execute Monster Telegraphs one by one in priority order
+	var actors := TurnManager.get_telegraph_actors(state)
+	if not actors.is_empty() and get_turn_speed() != "instant":
+		_show_banner("ENEMY ATTACKS")
+	for actor in actors:
+		if my_token != _turn_seq_token or not is_inside_tree():
+			return
+		var t_ev: Array[SimEvent] = []
+		if TurnManager.execute_single_telegraph(state, actor.id, t_ev) and not t_ev.is_empty():
+			var wait_t := _play_step_events(t_ev, true)
+			if wait_t > 0.0:
+				await get_tree().create_timer(wait_t).timeout
+				if my_token != _turn_seq_token or not is_inside_tree():
+					return
+
+	# Phase 4: Neutral Mobs move one by one, then lock new telegraphs
+	var mobs := state.get_neutral_mobs()
+	for mob in mobs:
+		if my_token != _turn_seq_token or not is_inside_tree():
+			return
+		var m_ev: Array[SimEvent] = []
+		if MobAI.run_mob_unit_step(state, mob.id, m_ev) and not m_ev.is_empty():
+			var wait_m := _play_step_events(m_ev)
+			if wait_m > 0.0:
+				await get_tree().create_timer(wait_m).timeout
+				if my_token != _turn_seq_token or not is_inside_tree():
+					return
+
+	var lock_ev: Array[SimEvent] = []
+	MobAI.plan_mob_telegraphs(state, lock_ev)
+	state.turn += 1
+
+	var vic_ev: Array[SimEvent] = []
+	if TurnManager.check_victory(state, vic_ev) >= 0:
+		_turn_playing = false
+		end_turn_btn.disabled = false
+		_handle_sim_events(lock_ev)
+		_handle_sim_events(vic_ev)
+		_refresh_all()
+		victory_modal.open_for_state(state)
+		return
+
+	var start_ev: Array[SimEvent] = []
+	TurnManager.start_tribe_turn(state, 0, start_ev)
+	_turn_playing = false
+	end_turn_btn.disabled = false
+	board_view.viewer_tribe_id = 0
+	overlay_view.viewer_tribe_id = 0
+	_handle_sim_events(lock_ev)
+	_handle_sim_events(start_ev)
+	_show_banner("TURN %d — %s" % [state.turn, state.get_tribe(0).name.to_upper()])
+	_refresh_all()
+
+
+func _is_event_batch_visible(events: Array[SimEvent]) -> bool:
+	if not state.fog_enabled:
+		return true
+	var vt := board_view.viewer_tribe_id
+	for ev in events:
+		if state.in_bounds(ev.from_pos) and state.is_tile_revealed(vt, ev.from_pos):
+			return true
+		if state.in_bounds(ev.to_pos) and state.is_tile_revealed(vt, ev.to_pos):
+			return true
+	return false
+
+
+func _play_step_events(events: Array[SimEvent], is_telegraph: bool = false) -> float:
+	var spd := get_turn_speed()
+	var timings: Dictionary = TURN_SPEED_DELAYS[spd]
+	var visible := _is_event_batch_visible(events)
+	var has_attack := false
+	var has_move := false
+	var focus_pos := Vector2i(-1, -1)
+
+	for ev in events:
+		if ev.type in ["VFX", "DAMAGE", "TELEGRAPH_FIRE"]:
+			has_attack = true
+		elif ev.type == "MOVE":
+			has_move = true
+		if focus_pos == Vector2i(-1, -1) and state.in_bounds(ev.to_pos):
+			if not state.fog_enabled or state.is_tile_revealed(board_view.viewer_tribe_id, ev.to_pos):
+				focus_pos = ev.to_pos
+			elif state.in_bounds(ev.from_pos) and state.is_tile_revealed(board_view.viewer_tribe_id, ev.from_pos):
+				focus_pos = ev.from_pos
+
+	if visible and spd != "instant" and focus_pos != Vector2i(-1, -1):
+		cam.focus_cell(focus_pos)
+
+	_handle_sim_events(events)
+	if visible and spd != "instant":
+		var slide_dur := float(timings["slide"])
+		for ev in events:
+			if ev.type == "MOVE" and ev.tag != "advance" and ev.unit_id > 0:
+				board_view.trigger_walk_anim(ev.unit_id, ev.from_pos, ev.to_pos, slide_dur)
+	_refresh_all()
+
+	if not visible or spd == "instant":
+		return 0.0
+	if is_telegraph:
+		return float(timings["telegraph"])
+	if has_attack:
+		return float(timings["attack"])
+	if has_move:
+		return float(timings["move"])
+	return float(timings["phase"])
 
 
 func _on_projectile_impacted(impact_id: int) -> void:

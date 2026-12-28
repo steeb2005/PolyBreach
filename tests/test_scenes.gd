@@ -68,7 +68,9 @@ func _ready() -> void:
 				else:
 					print("DebugMenu spawn, attack equip, city L5 & preview gallery verified OK")
 
-			# Test Domination 14x14 match boot + End Turn cycle
+			# Test Domination 14x14 match boot + End Turn cycle (instant mode for sync smoke test)
+			MainGame.turn_speed = "instant"
+			game_inst._update_speed_btn_text()
 			MainGame.pending_config = { "mode": "domination", "grid_size": 14, "seed": 2026, "hotseat": false, "num_tribes": 2 }
 			game_inst._start_match(MainGame.pending_config)
 			game_inst._on_end_turn()

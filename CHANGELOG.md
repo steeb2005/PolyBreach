@@ -30,6 +30,11 @@ All notable changes to **PolyBreach** (Godot 4.7.2) are documented here.
 - Upgraded all **6 Relics** to crisp `40×40` gothic diamond icons (`assets/sprites/relics/*.png`), rendered in a `20×20` on-board footprint.
 - Added **6 relic-specific Ancient Armory shrines** (`ancient_armory_<relic>.png`) via [import_uploaded_armories.py](tools/art_gen/import_uploaded_armories.py), auto-selected in [BoardView.gd](src/view/BoardView.gd) and listed in [DebugMenu.gd](src/ui/DebugMenu.gd).
 - Replaced **Forgotten Vault** (`forgotten_vault.png`) with the new mossy stone dome tomb sprite, and updated **Abandoned Foundry** (`abandoned_foundry.png`), compact **Sawmill** (`sawmill.png`, `80×81`), compact **Forge** (`forge.png`, `77×82`), and smaller **Scholar's Obelisk** (`scholars_obelisk.png`, `61×87`).
+- Fixed **Farm** (`farm.png`) overflowing its tile diamond via [fix_farm_bounds.py](tools/art_gen/fix_farm_bounds.py) (repositioned all 4 components cleanly inside `(46, 75, 113, 140)`).
+- Added **4-direction auto-orienting Port** (`port_0.png`–`port_3.png`, updated `port.png`) via [import_uploaded_port.py](tools/art_gen/import_uploaded_port.py) and `_get_port_dir_variant()` in [BoardView.gd](src/view/BoardView.gd) so piers automatically face water from beaches and anchor to shore from water tiles.
+- Resized **Overwatch Tower** (`overwatch_tower.png`, `78×120` → `57×88`) and **Watchpost** (`watchpost.png`, `77×106` → `60×82`) via [resize_towers.py](tools/art_gen/resize_towers.py) so neither blocks cities behind it.
+- Replaced **Fruit** resource (`resource_fruit.png`) with the new berry-bush trio via [import_uploaded_fruit.py](tools/art_gen/import_uploaded_fruit.py) (`86×47`, pixel-aligned with the previous placement).
+- Upgraded **Water** to a **4-frame animated sheet** (`water_0.png`–`water_3.png`) via [import_uploaded_water.py](tools/art_gen/import_uploaded_water.py), cycling at `2.2 Hz` on `_static_layer` in [BoardView.gd](src/view/BoardView.gd) for exact painter-order rendering.
 - Added **4-direction Beach auto-orientation** and post-sculpt validation in [MapGenerator.gd](src/sim/MapGenerator.gd) so generated beaches always orthogonally border real `water` tiles (with [BoardView.gd](src/view/BoardView.gd) prioritizing `water` over `ice`/`cracked_ice`).
 - Added a **7-frame Fog Clear bursting cloud animation** ([fog_clear_sheet.png](assets/sprites/tiles/fog_clear_sheet.png)) via [import_uploaded_fog_clear.py](tools/art_gen/import_uploaded_fog_clear.py) that plays once whenever fog lifts on newly revealed tiles while keeping `fog_0.png` unchanged on unexplored tiles.
 
@@ -40,6 +45,13 @@ All notable changes to **PolyBreach** (Godot 4.7.2) are documented here.
 - **Gameplay rules:**
   - **Mountains grant `+1` bonus fog vision** (minimum radius `2`, Scouts `3`) via `GameState.get_effective_vision(u)` in [GameState.gd](src/sim/GameState.gd).
   - **Polytopia village capture rule:** Stepping, advancing, or being pushed onto an unclaimed village records `village_entered_turn = state.turn` ([UnitSim.gd](src/sim/UnitSim.gd), [DisplacementResolver.gd](src/sim/DisplacementResolver.gd), [TurnManager.gd](src/sim/TurnManager.gd)); capture is locked until next turn.
+  - **Randomized, balanced spawns:** Replaced hardcoded `(2, 2)` corner starts with `_pick_spawn_anchors()` in [MapGenerator.gd](src/sim/MapGenerator.gd) so the player spawns randomly while keeping reasonable Manhattan distances between tribes.
+  - **Added `30 × 30 (Epic)` map size** in [MainMenu.gd](src/ui/MainMenu.gd).
+- **Sequential AI & Monster turns + Turn Speed setting:**
+  - Split [TribeAI.gd](src/sim/TribeAI.gd), [MobAI.gd](src/sim/MobAI.gd), and [TurnManager.gd](src/sim/TurnManager.gd) into per-unit steppers; added smooth `walk_slide` interpolation in [BoardView.gd](src/view/BoardView.gd).
+  - Added persistent **Turn Speed** (`Slow` / `Normal` / `Fast` / `Instant`, saved to `user://settings.cfg`) in both the top HUD bar ([MainGame.gd](src/view/MainGame.gd)) and Main Menu ([MainMenu.gd](src/ui/MainMenu.gd)), with smart fog skip and live camera focus.
+- **Redesigned Grimoire Tech Tree** ([TechTreeModal.gd](src/ui/TechTreeModal.gd)) into a dark Gothic symmetrical 5-branch constellation with glowing prerequisite conduits, 25 custom vector sigils, corner cost pills on T1 roots, and a right-hand **Tome Sigil** dossier inspector.
+- Moved all **41 PNG QA previews** (`82` files including `.import` sidecars) out of `tools/art_gen/` into `temp/art_previews/` and redirected this session's art scripts there.
 - Added [.gitignore](.gitignore) configured for Godot 4, Python art scripts, temporary files, and OS/editor files.
 - Re-verified: **50/50** simulation tests passed ([test_runner.gd](tests/test_runner.gd)), **0** scene smoke test failures ([TestScenes.tscn](tests/TestScenes.tscn)).
 
