@@ -462,6 +462,19 @@ func _draw_dynamic_entities() -> void:
 			var foot := IsoGrid.grid_to_unit_foot(u.pos)
 			_dynamic_layer.draw_rect(Rect2(foot.x - 9.0, foot.y - 26.0, 18.0, 26.0), Color(0.5, 0.9, 1.0, 0.28), true)
 			_dynamic_layer.draw_rect(Rect2(foot.x - 9.0, foot.y - 26.0, 18.0, 26.0), Color("80e5ff"), false, 1.5)
+		elif not u.fireproof:
+			var ut_pos: Vector2i = _impact_holds[u.id]["pos"] if _impact_holds.has(u.id) else u.pos
+			var ut := state.get_tile(ut_pos)
+			if ut != null and ut.is_burning():
+				var burn_tex := _get_tex("vfx/unit_burning_sheet.png")
+				if burn_tex != null:
+					var b_frame := int(floor(_anim_time * 8.0 + float(u.id))) % 6
+					var foot := _get_unit_foot(u)
+					var fw := float(burn_tex.get_width()) / 6.0
+					var fh := float(burn_tex.get_height())
+					var draw_sz := Vector2(28.0, 28.0)
+					var dst := Rect2(foot.x - draw_sz.x * 0.5, foot.y - draw_sz.y + 3.0, draw_sz.x, draw_sz.y)
+					_dynamic_layer.draw_texture_rect_region(burn_tex, dst, Rect2(float(b_frame) * fw, 0.0, fw, fh), Color(1.0, 1.0, 1.0, 0.92))
 
 	# 3. Smoke clouds (sprite overlay from assets/sprites/tiles/smoke_0.png)
 	var smoke_tex := _get_tex("tiles/smoke_0.png")

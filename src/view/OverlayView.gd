@@ -5,20 +5,30 @@ var state: GameState = null
 var viewer_tribe_id: int = 0
 var hovered_cell: Vector2i = Vector2i(-1, -1)
 var selected_cell: Vector2i = Vector2i(-1, -1)
+var armed_target_cell: Vector2i = Vector2i(-1, -1)
 var reachable_cells: Array[Vector2i] = []
 var attack_cells: Array[Vector2i] = []
 var ability_cells: Array[Vector2i] = []
 var ability_color: Color = Color("5cd4c8")
 var preview_data: Dictionary = {}
+var preview_caster_id: int = -1
+var preview_target_cell: Vector2i = Vector2i(-1, -1)
+var preview_is_ability: bool = false
 
 var _time: float = 0.0
 var _redraw_accum: float = 0.0
 var _font_bold: Font = null
+var _font_gothic: Font = null
+var _burn_icon_tex: Texture2D = null
+var _burn_icon_loaded: bool = false
+var _push_arrow_tex: Texture2D = null
+var _push_arrow_loaded: bool = false
 
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_font_bold = ThemeDB.fallback_font
+	_font_gothic = UiTheme.font_display()
 
 
 func _process(delta: float) -> void:
@@ -27,6 +37,108 @@ func _process(delta: float) -> void:
 	if _redraw_accum >= 0.12: # Smooth ~8 FPS pulse for dashed arrows, immediate on hover/click
 		_redraw_accum = 0.0
 		queue_redraw()
+
+
+func _get_burn_icon() -> Texture2D:
+	if not _burn_icon_loaded:
+		_burn_icon_loaded = true
+		var p := "res://assets/sprites/vfx/burn_icon.png"
+		if ResourceLoader.exists(p):
+			_burn_icon_tex = load(p) as Texture2D
+	return _burn_icon_tex
+
+
+func _get_push_arrow_tex() -> Texture2D:
+	if not _push_arrow_loaded:
+		_push_arrow_loaded = true
+		var p := "res://assets/sprites/vfx/move_arrow_4dir.png"
+		if ResourceLoader.exists(p):
+			_push_arrow_tex = load(p) as Texture2D
+	return _push_arrow_tex
+
+
+func _draw_push_arrow(center: Vector2, grid_dir: Vector2i) -> void:
+	var tex := _get_push_arrow_tex()
+	if tex == null:
+		return
+	# 0=SE(+x), 1=SW(+y), 2=NW(-x), 3=NE(-y) — exact 36x24 flat 2:1 isometric arrows!
+	var dir_idx := 0
+	if absi(grid_dir.x) >= absi(grid_dir.y):
+		dir_idx = 0 if grid_dir.x >= 0 else 2
+	else:
+		dir_idx = 1 if grid_dir.y >= 0 else 3
+	var fw := float(tex.get_width()) / 4.0
+	var fh := float(tex.get_height())
+	var pos := (center - Vector2(fw * 0.5, fh * 0.5)).round()
+	draw_texture_rect_region(tex, Rect2(pos, Vector2(fw, fh)), Rect2(float(dir_idx) * fw, 0.0, fw, fh))
+
+
+func _get_ability_arrow_hints() -> Array[Dictionary]:
+	var hints: Array[Dictionary] = []
+	if not preview_is_ability or preview_caster_id < 0 or not state.in_bounds(preview_target_cell):
+		return hints
+	var caster := state.get_unit_by_id(preview_caster_id)
+	if caster == null or not caster.alive:
+		return hints
+	var aid := caster.get_active_ability_id()
+	var diff := preview_target_cell - caster.pos
+	var dir := Vector2i(signi(diff.x), signi(diff.y))
+	if dir.x != 0 and dir.y != 0:
+		dir = Vector2i(signi(diff.x), 0) if absi(diff.x) >= absi(diff.y) else Vector2i(0, signi(diff.y))
+
+	var ortho: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	match aid:
+		"shock_shell", "judgment_crest", "judgment_drop":
+			for od: Vector2i in ortho:
+				var np := preview_target_cell + od
+				if state.in_bounds(np):
+					hints.append({ "cell": np, "dir": od })
+		"void_singularity":
+			for od: Vector2i in ortho:
+				var np := preview_target_cell + od
+				if state.in_bounds(np):
+					hints.append({ "cell": np, "dir": -od })
+		"void_pull":
+			if caster.has_upgrade("void_all"):
+				for od: Vector2i in ortho:
+					var np := preview_target_cell + od
+					if state.in_bounds(np):
+						hints.append({ "cell": np, "dir": -od })
+			else:
+				hints.append({ "cell": preview_target_cell, "dir": -dir })
+		"ram_punch", "kinetic_gauntlet", "shield_brace":
+			if dir != Vector2i.ZERO:
+				hints.append({ "cell": preview_target_cell, "dir": dir })
+		"joust_skewer":
+			if dir != Vector2i.ZERO:
+				var side := Vector2i(-dir.y, dir.x)
+				if not state.in_bounds(preview_target_cell + side):
+					side = dir
+				hints.append({ "cell": preview_target_cell, "dir": side })
+		"ember_arrow", "ember_torch":
+			if caster.has_upgrade("ember_push") and dir != Vector2i.ZERO:
+				hints.append({ "cell": preview_target_cell, "dir": dir })
+		"smoke_dash":
+			if caster.has_upgrade("smoke_gust"):
+				for od: Vector2i in ortho:
+					var np := preview_target_cell + od
+					if state.in_bounds(np):
+						hints.append({ "cell": np, "dir": od })
+	return hints
+
+
+func _draw_burn_icon(center: Vector2, icon_size: float = 16.0) -> void:
+	var tex := _get_burn_icon()
+	if tex != null:
+		# Crisp 1px dark silhouette outline (no circular shadow) to isolate the flame cleanly
+		var base_pos := center - Vector2(icon_size * 0.5, icon_size * 0.5)
+		var sz := Vector2(icon_size, icon_size)
+		var shade_col := Color(0.04, 0.02, 0.05, 0.88)
+		for off: Vector2 in [Vector2(-1, 0), Vector2(1, 0), Vector2(0, -1), Vector2(0, 1)]:
+			draw_texture_rect(tex, Rect2(base_pos + off, sz), false, shade_col)
+		draw_texture_rect(tex, Rect2(base_pos, sz), false)
+	else:
+		_draw_pill(center, "BURN", Color("c94818"), UiTheme.COL_CREAM)
 
 
 func _draw() -> void:
@@ -53,9 +165,14 @@ func _draw() -> void:
 		draw_colored_polygon(poly, Color(ability_color.r, ability_color.g, ability_color.b, 0.30 * pulse))
 		_draw_poly_outline(poly, ability_color, 2.0)
 
-	# 4. Selected & Hovered tile outlines
+	# 4. Selected, Armed Target & Hovered tile outlines
 	if state.in_bounds(selected_cell):
 		_draw_poly_outline(IsoGrid.diamond_polygon(selected_cell, 1.0), UiTheme.COL_GOLD, 2.0)
+	if state.in_bounds(armed_target_cell):
+		var apoly := IsoGrid.diamond_polygon(armed_target_cell, 1.2)
+		draw_colored_polygon(apoly, Color(1.0, 0.22, 0.28, 0.22 * pulse))
+		_draw_poly_outline(apoly, UiTheme.COL_GOLD, 2.6)
+		_draw_poly_outline(IsoGrid.diamond_polygon(armed_target_cell, 4.0), UiTheme.COL_RED, 1.8)
 	if state.in_bounds(hovered_cell):
 		_draw_poly_outline(IsoGrid.diamond_polygon(hovered_cell, 0.5), Color(1.0, 0.96, 0.86, 0.92), 1.5)
 
@@ -105,27 +222,34 @@ func _draw_enemy_telegraphs(pulse: float) -> void:
 			else:
 				_draw_dashed_arrow(origin_c + Vector2(0, -12), target_c, col, 2.0)
 
-			# If a friendly unit, building, or city is threatened on this tile -> ITB Yellow/Amber "!" Warning Triangle!
+			# Only show damage numbers when this monster is actually clicked/selected!
+			var show_dmg := (u.pos == selected_cell)
 			if not is_cancelled and not has_preview_change:
 				var victim_u := state.get_unit_at(tp)
 				var tile_t := state.get_tile(tp)
-				var is_danger := (victim_u != null and victim_u.alive and not victim_u.is_mob) or (tile_t != null and (tile_t.building != "" or state.get_city_at(tp) != null))
+				var has_struct := tile_t != null and (tile_t.building != "" or state.get_city_at(tp) != null)
+				var is_danger := (victim_u != null and victim_u.alive and not victim_u.is_mob) or has_struct
+				var is_fire_tg := tg.kind in ["directional_ignite", "directional_line"]
+				var has_dmg := show_dmg and tg.damage > 0
 				if is_danger:
-					_draw_itb_warning_triangle(target_c + Vector2(0, -24 - 1.5 * pulse), tg.damage)
+					_draw_itb_warning_triangle(target_c + Vector2(0, -26 - 1.5 * pulse))
+				if is_fire_tg and has_dmg:
+					_draw_burn_icon(target_c + Vector2(-9.0, 0.0), 18.0)
+					_draw_gothic_damage_number(target_c + Vector2(8.0, 0.0), tg.damage, false)
+				elif is_fire_tg:
+					_draw_burn_icon(target_c, 20.0)
+				elif has_dmg:
+					_draw_gothic_damage_number(target_c, tg.damage, false)
 
-		# Live Redirect / Cancel / KO Preview when hovering an action!
+		# Live redirect preview: NO yellow/amber box, NO SHIFTED/SAVED/KO text!
+		# Original telegraph is already dimmed; draw only a clean subtle chevron from its new spot.
 		if has_preview_change:
 			var ch: Dictionary = redirected_ids[u.id]
-			var status := str(ch["status"])
-			if status == "redirected":
+			if str(ch["status"]) == "redirected":
 				var new_o := IsoGrid.grid_to_diamond_center(ch["new_origin"])
 				for ntp in ch["new_cells"]:
 					var nc := IsoGrid.grid_to_diamond_center(ntp)
-					_draw_poly_outline(IsoGrid.diamond_polygon(ntp, 2.0), Color("ffb84d"), 2.0)
-					_draw_dashed_arrow(new_o + Vector2(0, -10), nc, Color("ffb84d"), 2.2)
-				_draw_pill(origin_c + Vector2(0, -34), "SHIFTED!", Color("1f4733"), UiTheme.COL_GOLD)
-			else:
-				_draw_pill(origin_c + Vector2(0, -34), "KO!" if status == "killed" else "SAVED!", Color("1f4733"), Color("6bf09a"))
+					_draw_edge_chevron(new_o, nc, Color(1.0, 0.25, 0.30, 0.78))
 
 
 func _draw_edge_chevron(from_c: Vector2, to_c: Vector2, col: Color) -> void:
@@ -140,7 +264,7 @@ func _draw_edge_chevron(from_c: Vector2, to_c: Vector2, col: Color) -> void:
 	_draw_poly_outline(tri, UiTheme.COL_INK, 1.5)
 
 
-func _draw_itb_warning_triangle(center: Vector2, dmg: int) -> void:
+func _draw_itb_warning_triangle(center: Vector2) -> void:
 	# Authentic Into the Breach bold yellow-amber triangle with crisp black outline & "!"
 	var tri := PackedVector2Array([
 		center + Vector2(0, -9.5),
@@ -156,50 +280,84 @@ func _draw_itb_warning_triangle(center: Vector2, dmg: int) -> void:
 	draw_colored_polygon(tri, Color("ffbe3b"))
 	if _font_bold != null:
 		draw_string(_font_bold, center + Vector2(-4.0, 4.5), "!", HORIZONTAL_ALIGNMENT_CENTER, 8.0, 10, UiTheme.COL_INK)
-		# Small crisp damage badge beside triangle
-		var badge := Rect2(center.x + 8.0, center.y - 5.0, 16.0, 12.0)
-		draw_rect(badge, Color("8c1d28"), true)
-		draw_rect(badge, UiTheme.COL_INK, false, 1.2)
-		draw_string(_font_bold, Vector2(badge.position.x, badge.position.y + 9.5), "-%d" % dmg, HORIZONTAL_ALIGNMENT_CENTER, 16.0, 8, UiTheme.COL_CREAM)
+
+
+func _draw_gothic_damage_number(center: Vector2, amt: int, is_lethal: bool = false) -> void:
+	var fnt := _font_gothic if _font_gothic != null else _font_bold
+	if fnt == null:
+		return
+	var txt := str(amt)
+	var fsize := 22
+	var sz := fnt.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize)
+	var asc := fnt.get_ascent(fsize)
+	var draw_pos := Vector2(center.x - sz.x * 0.5, center.y + asc * 0.36).round()
+	# Heavy drop shadow + 8-direction dark ink outline (matching bold golden Gothic reference!)
+	draw_string(fnt, draw_pos + Vector2(1.5, 2.5), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(0.02, 0.01, 0.04, 0.80))
+	for off: Vector2 in [
+		Vector2(-2, 0), Vector2(2, 0), Vector2(0, -2), Vector2(0, 2),
+		Vector2(-1.5, -1.5), Vector2(1.5, -1.5), Vector2(-1.5, 1.5), Vector2(1.5, 1.5),
+	]:
+		draw_string(fnt, draw_pos + off, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, UiTheme.COL_INK)
+	var fill_col := Color("ff5a52") if is_lethal else Color("ffe03d")
+	draw_string(fnt, draw_pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, fill_col)
 
 
 func _draw_live_preview(pulse: float) -> void:
-	# Curved push/pull displacement arcs
-	for disp in preview_data.get("displacements", []):
-		var p0 := IsoGrid.grid_to_diamond_center(disp["from"])
-		var p1 := IsoGrid.grid_to_diamond_center(disp["to"])
-		_draw_curved_arc(p0, p1, UiTheme.COL_CYAN, 2.4)
-		_draw_poly_outline(IsoGrid.diamond_polygon(disp["to"], 3.5), UiTheme.COL_CYAN, 2.0)
+	# Static flat-on-the-ground yellow arrows straddling the seam between the 2 tiles (occupied or empty!)
+	var arrow_cells_drawn: Dictionary = {}
+	for h in _get_ability_arrow_hints():
+		var hc: Vector2i = h["cell"]
+		var d: Vector2i = h["dir"]
+		arrow_cells_drawn[hc] = true
+		var seam := (IsoGrid.grid_to_diamond_center(hc) + IsoGrid.grid_to_diamond_center(hc + d)) * 0.5
+		_draw_push_arrow(seam, d)
 
-	# Bump collision badges
+	# Any additional actual displacements not already covered by ability hints
+	# (skip the caster's own leap/dash onto the target tile, e.g., Judgment Drop!)
+	var caster_pos := Vector2i(-1, -1)
+	if preview_caster_id >= 0:
+		var caster_u := state.get_unit_by_id(preview_caster_id)
+		if caster_u != null:
+			caster_pos = caster_u.pos
+	for disp in preview_data.get("displacements", []):
+		var f_cell: Vector2i = disp["from"]
+		var t_cell: Vector2i = disp["to"]
+		if f_cell == caster_pos and t_cell == preview_target_cell:
+			continue
+		if not arrow_cells_drawn.has(f_cell):
+			var seam := (IsoGrid.grid_to_diamond_center(f_cell) + IsoGrid.grid_to_diamond_center(t_cell)) * 0.5
+			_draw_push_arrow(seam, t_cell - f_cell)
+
+	# Bump collision indicator (no floating text pill; crisp gold impact line!)
 	for b in preview_data.get("bumps", []):
 		var p0 := IsoGrid.grid_to_diamond_center(b["from"])
 		var p1 := IsoGrid.grid_to_diamond_center(b["hit"])
-		var mid := (p0 + p1) * 0.5 + Vector2(0, -10)
 		draw_line(p0, p1, UiTheme.COL_GOLD, 2.2)
-		_draw_pill(mid, "BUMP -%d" % int(b["dmg"]), Color("b86b1a"), UiTheme.COL_INK)
 
-	# Ignite previews
+	# Collect ignite cells & damage cells so both render cleanly dead-center!
+	var ignite_set: Dictionary = {}
 	for ip in preview_data.get("ignites", []):
-		var c := IsoGrid.grid_to_diamond_center(ip) + Vector2(0, -18)
-		_draw_pill(c, "BURN!", Color("c94818"), UiTheme.COL_CREAM)
-
-	# Drown / Void lethal warnings
-	for dp in preview_data.get("drowns", []):
-		var c := IsoGrid.grid_to_diamond_center(dp) + Vector2(0, -24)
-		_draw_pill(c, "LETHAL!", Color("a8182b"), UiTheme.COL_GOLD)
-
-	# Exact Damage previews
+		ignite_set[ip] = true
 	var dmg_by_cell: Dictionary = {}
 	for d in preview_data.get("damages", []):
 		var pos: Vector2i = d["pos"]
 		dmg_by_cell[pos] = int(dmg_by_cell.get(pos, 0)) + int(d["amount"])
+
+	var deaths: Array = preview_data.get("deaths", [])
 	for pos in dmg_by_cell.keys():
 		var amt: int = dmg_by_cell[pos]
-		var c := IsoGrid.grid_to_diamond_center(pos) + Vector2(0, -34 - 1.5 * pulse)
-		var is_dead := (preview_data.get("deaths", []) as Array).has(pos)
-		var txt := "-%d KO!" % amt if is_dead else "-%d HP" % amt
-		_draw_pill(c, txt, Color("9c1c2a") if is_dead else UiTheme.COL_BG, UiTheme.COL_GOLD if is_dead else Color("ff7878"))
+		var dc := IsoGrid.grid_to_diamond_center(pos)
+		var is_dead := deaths.has(pos)
+		if ignite_set.has(pos):
+			_draw_burn_icon(dc + Vector2(-9.0, 0.0), 18.0)
+			_draw_gothic_damage_number(dc + Vector2(8.0, 0.0), amt, is_dead)
+			ignite_set.erase(pos)
+		else:
+			_draw_gothic_damage_number(dc, amt, is_dead)
+
+	# Remaining ignite-only tiles: flame icon dead-center!
+	for ip in ignite_set.keys():
+		_draw_burn_icon(IsoGrid.grid_to_diamond_center(ip), 20.0)
 
 
 func _draw_pill(center: Vector2, txt: String, bg: Color, fg: Color) -> void:

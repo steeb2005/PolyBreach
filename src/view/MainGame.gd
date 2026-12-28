@@ -75,6 +75,7 @@ var debug_menu: DebugMenu
 
 var selected_cell: Vector2i = Vector2i(-1, -1)
 var selected_unit_id: int = -1
+var armed_target_cell: Vector2i = Vector2i(-1, -1)
 var action_mode: String = "normal" # normal | ability
 var _log_lines: Array[String] = []
 var _banner_timer: float = 0.0
@@ -275,6 +276,7 @@ func _start_match(cfg: Dictionary) -> void:
 	_log_lines.clear()
 	selected_cell = Vector2i(-1, -1)
 	selected_unit_id = -1
+	armed_target_cell = Vector2i(-1, -1)
 	action_mode = "normal"
 	tech_modal.visible = false
 	city_modal.visible = false
@@ -331,6 +333,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if k == KEY_ESCAPE:
 			if tech_modal.visible:
 				tech_modal.visible = false
+			elif armed_target_cell != Vector2i(-1, -1):
+				armed_target_cell = Vector2i(-1, -1)
+				_refresh_all()
 			elif action_mode == "ability":
 				action_mode = "normal"
 				_refresh_all()
@@ -354,6 +359,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_1:
 				var u := state.get_unit_by_id(selected_unit_id)
 				if u != null and u.can_use_ability():
+					armed_target_cell = Vector2i(-1, -1)
 					action_mode = "normal" if action_mode == "ability" else "ability"
 					_refresh_all()
 		return
@@ -373,9 +379,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mb.pressed:
 				_right_click_start = mb.position
 			elif mb.position.distance_to(_right_click_start) < 6.0:
-				# Quick right-click cancels ability aiming
-				if action_mode == "ability":
-					action_mode = "normal"
+				# Quick right-click cancels armed attack / ability aiming
+				if armed_target_cell != Vector2i(-1, -1) or action_mode == "ability":
+					armed_target_cell = Vector2i(-1, -1)
+					if action_mode == "ability":
+						action_mode = "normal"
 					_refresh_all()
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
 			var world_pos := get_global_mouse_position()
@@ -391,8 +399,14 @@ func _on_tile_clicked(cell: Vector2i) -> void:
 	var sel_u := state.get_unit_by_id(selected_unit_id)
 	var ev: Array[SimEvent] = []
 
-	# 1. If aiming a 1x/turn Relic/Special Ability
+	# 1. If aiming a 1x/turn Relic/Special Ability (2-click Into the Breach confirmation!)
 	if sel_u != null and action_mode == "ability" and overlay_view.ability_cells.has(cell):
+		if armed_target_cell != cell:
+			armed_target_cell = cell
+			AudioManager.play("click")
+			_refresh_all()
+			return
+		armed_target_cell = Vector2i(-1, -1)
 		if AbilityResolver.execute_ability(state, sel_u, cell, ev):
 			undo_mgr.clear() # Combat/abilities commit state
 			action_mode = "normal"
@@ -401,8 +415,14 @@ func _on_tile_clicked(cell: Vector2i) -> void:
 			_refresh_all()
 			return
 
-	# 2. If clicking a valid Standard Attack target
+	# 2. If clicking a valid Standard Attack target (2-click Into the Breach confirmation!)
 	if sel_u != null and action_mode == "normal" and overlay_view.attack_cells.has(cell):
+		if armed_target_cell != cell:
+			armed_target_cell = cell
+			AudioManager.play("click")
+			_refresh_all()
+			return
+		armed_target_cell = Vector2i(-1, -1)
 		if TurnManager.standard_attack(state, sel_u.id, cell, ev):
 			undo_mgr.clear()
 			_handle_sim_events(ev)
@@ -412,6 +432,7 @@ func _on_tile_clicked(cell: Vector2i) -> void:
 
 	# 3. If clicking a reachable Move tile
 	if sel_u != null and action_mode == "normal" and overlay_view.reachable_cells.has(cell):
+		armed_target_cell = Vector2i(-1, -1)
 		var pre_snap := state.clone()
 		var res := TurnManager.move_unit(state, sel_u.id, cell, ev)
 		if res["ok"]:
@@ -425,8 +446,9 @@ func _on_tile_clicked(cell: Vector2i) -> void:
 			_refresh_all()
 			return
 
-	# 4. Otherwise select clicked tile / unit
+	# 4. Otherwise select clicked tile / unit / mob
 	AudioManager.play("click")
+	armed_target_cell = Vector2i(-1, -1)
 	selected_cell = cell
 	action_mode = "normal"
 	var u := state.get_unit_at(cell)
@@ -439,14 +461,25 @@ func _on_tile_clicked(cell: Vector2i) -> void:
 
 func _update_hover_preview() -> void:
 	overlay_view.preview_data = {}
-	var hc := overlay_view.hovered_cell
+	overlay_view.preview_caster_id = -1
+	overlay_view.preview_target_cell = Vector2i(-1, -1)
+	overlay_view.preview_is_ability = false
 	var sel_u := state.get_unit_by_id(selected_unit_id)
-	if sel_u == null or not state.in_bounds(hc):
+	if sel_u == null:
 		return
-	if action_mode == "ability" and overlay_view.ability_cells.has(hc):
-		overlay_view.preview_data = PreviewEngine.preview_ability(state, sel_u.id, hc)
-	elif action_mode == "normal" and overlay_view.attack_cells.has(hc):
-		overlay_view.preview_data = PreviewEngine.preview_standard_attack(state, sel_u.id, hc)
+	var target_c := overlay_view.hovered_cell
+	var valid_cells := overlay_view.ability_cells if action_mode == "ability" else overlay_view.attack_cells
+	if not state.in_bounds(target_c) or not valid_cells.has(target_c):
+		target_c = armed_target_cell
+	if not state.in_bounds(target_c) or not valid_cells.has(target_c):
+		return
+	overlay_view.preview_caster_id = sel_u.id
+	overlay_view.preview_target_cell = target_c
+	overlay_view.preview_is_ability = (action_mode == "ability")
+	if action_mode == "ability":
+		overlay_view.preview_data = PreviewEngine.preview_ability(state, sel_u.id, target_c)
+	else:
+		overlay_view.preview_data = PreviewEngine.preview_standard_attack(state, sel_u.id, target_c)
 	overlay_view.queue_redraw()
 
 
@@ -457,6 +490,7 @@ func _on_panel_action(action: String, payload: Dictionary) -> void:
 		"toggle_ability":
 			var uid := int(payload.get("unit_id", -1))
 			selected_unit_id = uid
+			armed_target_cell = Vector2i(-1, -1)
 			action_mode = "normal" if action_mode == "ability" else "ability"
 			AudioManager.play("click")
 		"claim":
@@ -551,6 +585,7 @@ func _do_undo() -> void:
 	state = undo_mgr.pop_snapshot()
 	board_view.state = state
 	overlay_view.state = state
+	armed_target_cell = Vector2i(-1, -1)
 	action_mode = "normal"
 	AudioManager.play("undo")
 	_add_log("Undid last move.")
@@ -573,6 +608,7 @@ func _cycle_ready_unit() -> void:
 	var pick := ready[idx]
 	selected_unit_id = pick.id
 	selected_cell = pick.pos
+	armed_target_cell = Vector2i(-1, -1)
 	action_mode = "normal"
 	cam.focus_cell(pick.pos)
 	AudioManager.play("click")
@@ -608,6 +644,7 @@ func _on_end_turn() -> void:
 	undo_mgr.clear()
 	action_mode = "normal"
 	selected_unit_id = -1
+	armed_target_cell = Vector2i(-1, -1)
 
 	if get_turn_speed() == "instant":
 		_run_end_turn_instant()
@@ -946,6 +983,7 @@ func _refresh_all() -> void:
 	undo_btn.disabled = not undo_mgr.can_undo()
 
 	overlay_view.selected_cell = selected_cell
+	overlay_view.armed_target_cell = armed_target_cell
 	overlay_view.reachable_cells = []
 	overlay_view.attack_cells = []
 	overlay_view.ability_cells = []
