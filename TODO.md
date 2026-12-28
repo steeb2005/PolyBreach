@@ -59,9 +59,28 @@ Tracked overhaul list for visuals, UI, and enemy telegraph mechanics.
 - [ ] **Replace the 25 procedural structures** (`city_l1`–`city_l4`, `sawmill`, `mine`, `forge`, `port`, `war_harbor`, `market`, `grand_exchange`, `watchpost`, `overwatch_tower`, `reliquary`, `grand_shrine`, `road`, `stone_causeway`, `firebreak_trench`, `oil_moat`, and all 6 ruins) with hand-drawn / generated art matching the `windmill` reference style.
 - [ ] **Fix City + City Wall alignment/layering** — `city_l1`–`city_l4` and `city_wall.png` don't mesh together cleanly (scale, footprint, and front/back wall occlusion).
 
+## 6. Upcoming Features & Biomes
+- [ ] Make a desert map.
+- [ ] Make a snow map.
+- [ ] Make different tribes with different sprites.
+- [ ] Make attack animations for mobs, and add more mobs that suit each biome.
+- [ ] Increase distance between islands to make use of the ships.
+- [ ] Overhaul the UI layout:
+  - **Bottom-left:** character sprite with a horizontal row of its available actions (attacks, abilities, recover) right next to it.
+  - **Bottom-right:** full preview of the clicked tile (including structures, resources, and description).
+  - **Top bar:** keep the remaining HUD info and controls.
+- [ ] Make more hazard tiles that kill instantly.
+
+## 7. Completed Recently
+- [x] **Move-before-attack + Skirmisher's Sigil:** Units cannot move after attacking/acting by default; added passive `skirmishers_sigil` relic (1× post-attack move) + `ancient_armory_skirmishers_sigil.png`.
+- [x] **Opt-in Attack button & wider sidebar:** Attacks only show on the board when clicking **⚔ Attack** in the right sidebar; widened `SelectionPanel` to `370 px` with horizontal scroll disabled; set game to borderless fullscreen (`window/size/mode=3`).
+- [x] **Watercraft sprites:** Extracted 4-direction strips for `raft`, `scout_ship`, `rammer_ship`, and `bomber_ship` and wired tech-tiered ship rendering on water tiles in `BoardView.gd`.
+- [x] **Lumber Hut & Sunken Barracks:** Replaced `lumber_hut.png` with compact `78×65` cabin; replaced `abandoned_foundry.png` with **Sunken Barracks** (`104×80`) and updated display name in `data/ruins.json`.
+- [x] **Auto-capture & burning city siege sheets:** Neutral villages and enemy cities auto-capture at the start of the surviving unit's next turn; added 7 animated 4-frame burning city sheets (`6 Hz`) as the siege indicator.
+
 ---
 
 ## Verification After Major Changes
 - Run Godot import pass: `--headless --path . --import`
-- Run simulation tests: `--headless --path . -s "res://tests/test_runner.gd"` (target: 50/50 passing)
+- Run simulation tests: `--headless --path . -s "res://tests/test_runner.gd"` (target: 76/76 passing)
 - Run scene smoke test: `--headless --path . "res://tests/TestScenes.tscn"` (target: 0 failures)

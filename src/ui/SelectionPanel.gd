@@ -8,11 +8,12 @@ var _content: VBoxContainer
 
 func _ready() -> void:
 	add_theme_stylebox_override("panel", UiTheme.panel_box(UiTheme.COL_BG, UiTheme.COL_BRASS, 3, 2))
-	custom_minimum_size = Vector2(325, 0)
+	custom_minimum_size = Vector2(370, 0)
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroll)
 
 	_content = VBoxContainer.new()
@@ -143,6 +144,24 @@ func _build_unit_section(state: GameState, u: UnitSim, tile: TileDataSim, city: 
 	if u.tribe_id != state.active_tribe_id or tr == null or tr.is_ai:
 		return
 
+	# Standard Attack toggle button (attacks only show on the board when selected here)
+	if u.atk > 0:
+		var atk_targets := MovementResolver.get_standard_attack_targets(state, u)
+		var is_atk_aiming := (active_mode == "attack")
+		var atk_disabled := not u.can_standard_attack() or atk_targets.is_empty()
+		var atk_lbl := "⚔ Attack%s%s" % [
+			" (%d)" % atk_targets.size() if not atk_targets.is_empty() else "",
+			"  [AIMING]" if is_atk_aiming else "",
+		]
+		_add_button_to(
+			_content,
+			atk_lbl,
+			Color("5c2028") if not is_atk_aiming else Color("9e2d3b"),
+			atk_disabled,
+			func() -> void: action_requested.emit("toggle_attack", { "unit_id": u.id }),
+			UiTheme.COL_RED if is_atk_aiming else UiTheme.COL_BRASS
+		)
+
 	# Active Relic / Special Ability Card
 	if u.is_awakened:
 		var aid := u.get_active_ability_id()
@@ -150,7 +169,8 @@ func _build_unit_section(state: GameState, u: UnitSim, tile: TileDataSim, city: 
 		var aname := str(adef.get("name", aid))
 		var adesc := str(adef.get("desc", ""))
 		var acol := Color(str(adef.get("color", "#5cd4c8")))
-		var is_targeting := (active_mode == "ability")
+		var is_passive := bool(adef.get("passive", false))
+		var is_targeting := (active_mode == "ability") and not is_passive
 		var ab_box := PanelContainer.new()
 		ab_box.add_theme_stylebox_override("panel", UiTheme.plaque_box(UiTheme.COL_VOID, acol if is_targeting else UiTheme.COL_BRASS))
 		_content.add_child(ab_box)
@@ -158,15 +178,21 @@ func _build_unit_section(state: GameState, u: UnitSim, tile: TileDataSim, city: 
 		ab_v.add_theme_constant_override("separation", 4)
 		ab_box.add_child(ab_v)
 
-		var btn_ab := _add_button_to(
-			ab_v,
-			"✦ %s (1×/turn)%s" % [aname, "  [AIMING]" if is_targeting else ""],
-			acol.darkened(0.55) if not is_targeting else acol.darkened(0.25),
-			not u.can_use_ability(),
-			func() -> void: action_requested.emit("toggle_ability", { "unit_id": u.id }),
-			acol
-		)
-		btn_ab.tooltip_text = adesc
+		if is_passive:
+			var pl := Label.new()
+			pl.text = "✦ %s (Passive)%s" % [aname, "  [USED]" if (aid == "skirmishers_sigil" and u.escape_used) else ""]
+			UiTheme.style_section_header(pl, 12, acol)
+			ab_v.add_child(pl)
+		else:
+			var btn_ab := _add_button_to(
+				ab_v,
+				"✦ %s (1×/turn)%s" % [aname, "  [AIMING]" if is_targeting else ""],
+				acol.darkened(0.55) if not is_targeting else acol.darkened(0.25),
+				not u.can_use_ability(),
+				func() -> void: action_requested.emit("toggle_ability", { "unit_id": u.id }),
+				acol
+			)
+			btn_ab.tooltip_text = adesc
 		var dl := Label.new()
 		dl.text = adesc
 		dl.autowrap_mode = TextServer.AUTOWRAP_WORD
@@ -186,14 +212,24 @@ func _build_unit_section(state: GameState, u: UnitSim, tile: TileDataSim, city: 
 				action_requested.emit("awaken_reliquary", { "unit_id": u.id })
 			, UiTheme.COL_BRASS)
 
-	# Claim Ruin / Capture Village or City
+	# Siege / Auto-Capture status indicator (Villages & enemy Cities capture automatically next turn!)
 	var on_unclaimed_village := tile.is_village and city == null
-	var waiting_village_hold := on_unclaimed_village and u.village_entered_turn == state.turn
-	var can_claim := (tile.ruin != "" and not tile.ruin_claimed) or on_unclaimed_village or (city != null and city.owner_tribe_id != u.tribe_id)
-	if can_claim:
-		var claim_lbl := "★ Claim Ruin" if (tile.ruin != "" and not tile.ruin_claimed) else ("⏳ Capture Ready Next Turn (Hold)" if waiting_village_hold else ("★ Capture Village (Found City)" if on_unclaimed_village else "⚔ Capture Citadel"))
-		var claim_disabled := u.acted_this_turn or u.frozen or u.stunned or waiting_village_hold
-		_add_button_to(_content, claim_lbl, Color("5c4318"), claim_disabled, func() -> void:
+	var on_enemy_city := city != null and city.owner_tribe_id != u.tribe_id
+	if on_unclaimed_village or on_enemy_city:
+		var cap_box := PanelContainer.new()
+		var b_col := UiTheme.COL_RED if on_enemy_city else UiTheme.COL_GOLD
+		cap_box.add_theme_stylebox_override("panel", UiTheme.plaque_box(UiTheme.COL_CRIMSON_DARK if on_enemy_city else Color("3b2c12"), b_col))
+		_content.add_child(cap_box)
+		var cl := Label.new()
+		cl.text = "🔥 Capturing %s — Survive until next turn" % ("City" if on_enemy_city else "Village")
+		cl.autowrap_mode = TextServer.AUTOWRAP_WORD
+		UiTheme.style_section_header(cl, 11, b_col)
+		cap_box.add_child(cl)
+
+	# Claim Ruin (remains manual)
+	if tile.ruin != "" and not tile.ruin_claimed:
+		var claim_disabled := u.acted_this_turn or u.frozen or u.stunned
+		_add_button_to(_content, "★ Claim Ruin", Color("5c4318"), claim_disabled, func() -> void:
 			action_requested.emit("claim", { "unit_id": u.id })
 		, UiTheme.COL_GOLD)
 
@@ -389,15 +425,28 @@ func _build_tile_section(state: GameState, tile: TileDataSim, tr: TribeSim) -> v
 			action_requested.emit("harvest", { "pos": tile.pos })
 		, UiTheme.COL_GREEN)
 
+	var build_ids: Array[String] = []
 	for bid in GameData.buildings.keys():
-		if EconomySystem.can_build(state, tr.id, tile.pos, bid):
-			var bdef := GameData.get_building_def(bid)
-			var bcost := EconomySystem.get_building_cost(state, tile.pos, bid)
-			var prefix := "Upgrade → " if tile.building != "" else "Construct "
-			var btn := _add_button_to(_content, "%s%s (%d★)" % [prefix, bdef["name"], bcost], Color("2c223d"), false, func() -> void:
-				action_requested.emit("build", { "pos": tile.pos, "building_id": bid })
-			, UiTheme.COL_BRASS)
-			btn.tooltip_text = str(bdef.get("desc", ""))
+		var bid_s := str(bid)
+		if EconomySystem.can_build(state, tr.id, tile.pos, bid_s, false):
+			build_ids.append(bid_s)
+	# Prioritize resource-matching structures (e.g., Farm on Crop, Mine on Ore) first
+	build_ids.sort_custom(func(a: String, b: String) -> bool:
+		var ra := 1 if str(GameData.get_building_def(a).get("requires_resource", "")) != "" else 0
+		var rb := 1 if str(GameData.get_building_def(b).get("requires_resource", "")) != "" else 0
+		if ra != rb:
+			return ra > rb
+		return a < b
+	)
+	for bid_s in build_ids:
+		var bdef := GameData.get_building_def(bid_s)
+		var bcost := EconomySystem.get_building_cost(state, tile.pos, bid_s)
+		var can_afford := tr.stars >= bcost
+		var prefix := "Upgrade → " if tile.building != "" else "Construct "
+		var btn := _add_button_to(_content, "%s%s (%d★)" % [prefix, bdef["name"], bcost], Color("2c223d"), not can_afford, func() -> void:
+			action_requested.emit("build", { "pos": tile.pos, "building_id": bid_s })
+		, UiTheme.COL_BRASS)
+		btn.tooltip_text = str(bdef.get("desc", ""))
 
 	if tile.terrain == "forest" and tile.building == "" and state.get_tile_owner_tribe(tile.pos) == tr.id and tr.has_tech("forestry"):
 		_add_button_to(_content, "Clear Forest (+2★)", Color("42311b"), false, func() -> void:
@@ -471,6 +520,8 @@ func _add_button_to(parent: Node, txt: String, col: Color, disabled: bool, cb: C
 	b.text = txt
 	b.disabled = disabled
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UiTheme.style_button(b, col, col.lightened(0.18), UiTheme.COL_CREAM, border)
 	b.pressed.connect(cb)
 	parent.add_child(b)

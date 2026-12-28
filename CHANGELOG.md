@@ -6,6 +6,22 @@ All notable changes to **PolyBreach** (Godot 4.7.2) are documented here.
 
 ## [Unreleased]
 
+### Combat, Capture & Relics
+- **Move-before-attack rule:** Updated `UnitSim.can_move()` in [UnitSim.gd](src/sim/UnitSim.gd) so units can no longer move after attacking or acting (including Riders by default).
+- **Added Skirmisher's Sigil relic** (`skirmishers_sigil`, passive Hit & Run — 1× post-attack move per turn) in [relics.json](data/relics.json), [UnitSim.gd](src/sim/UnitSim.gd), [TurnManager.gd](src/sim/TurnManager.gd), [SelectionPanel.gd](src/ui/SelectionPanel.gd), and [DebugMenu.gd](src/ui/DebugMenu.gd).
+  - Created [skirmishers_sigil.png](assets/sprites/relics/skirmishers_sigil.png) (`40×40`) and [ancient_armory_skirmishers_sigil.png](assets/sprites/structures/ancient_armory_skirmishers_sigil.png) (`144×192`, emerald pedestal glow) via [import_uploaded_skirmisher.py](tools/art_gen/import_uploaded_skirmisher.py).
+- **Opt-in standard attacks:** Selecting a unit now shows only reachable move tiles by default; added an **⚔ Attack** toggle button in [SelectionPanel.gd](src/ui/SelectionPanel.gd) (with target count and `[AIMING]` state) wired to `action_mode == "attack"` in [MainGame.gd](src/view/MainGame.gd).
+- **Auto-capture villages & enemy cities:** Neutral villages and enemy cities now automatically capture at the start of the surviving unit's next turn (`_auto_capture_held_sites()` in [TurnManager.gd](src/sim/TurnManager.gd)), replacing the manual Capture button with a siege status plaque in [SelectionPanel.gd](src/ui/SelectionPanel.gd). Claims on Ruins remain manual.
+  - Added 7 animated 4-frame **burning city siege sheets** (`city_l1`–`city_l4`, `city_l3_walled`–`city_l5_walled`) via [import_burning_cities.py](tools/art_gen/import_burning_cities.py) with dirt cliffs and outer grass rims stripped so they sit flat on any ground tile.
+  - Rendered besieged sites on a dedicated lightweight `_siege_layer` at `6 Hz` in [BoardView.gd](src/view/BoardView.gd) to avoid rebuilding `_static_layer` every flame tick.
+
+### Watercraft, Structures & UI Polish
+- **Added 4 watercraft 4-direction sprite strips** (`raft`, `scout_ship`, `rammer_ship`, `bomber_ship`, `256×64` in game order `SW`/`SE`/`NW`/`NE`) via [import_uploaded_ships.py](tools/art_gen/import_uploaded_ships.py) and wired tech-tiered ship rendering with gentle water bob in [BoardView.gd](src/view/BoardView.gd).
+- Replaced **Lumber Hut** (`lumber_hut.png`, scaled down to `78×65`) and replaced **Abandoned Foundry** (`abandoned_foundry.png`, `104×80`) with **Sunken Barracks** (display name updated in [ruins.json](data/ruins.json), buffs/description unchanged) via [import_lumber_and_barracks.py](tools/art_gen/import_lumber_and_barracks.py).
+- **Borderless fullscreen & wider sidebar:** Set `window/size/mode=3` in [project.godot](project.godot); widened `SelectionPanel` to `370 px` ([MainGame.gd](src/view/MainGame.gd), [SelectionPanel.gd](src/ui/SelectionPanel.gd)), disabled horizontal scrolling, and enabled button word-wrapping.
+- **Crop tile building fix:** Added `check_cost` to `EconomySystem.can_build()` in [EconomySystem.gd](src/sim/EconomySystem.gd) (blocking `firebreak_trench`/`oil_moat` over unharvested `crop` tiles) and updated [SelectionPanel.gd](src/ui/SelectionPanel.gd) to list resource-matching buildings (`Farm` on `crop`, `Mine` on `ore`) first, disabled with visible Star cost when unaffordable.
+- Re-verified: **76/76** simulation tests passed ([test_runner.gd](tests/test_runner.gd)), **0** scene smoke test failures ([TestScenes.tscn](tests/TestScenes.tscn)).
+
 ### Units, Mobs & Attack Animations
 - Replaced **all 9 playable units** (`warrior`, `scout`, `rider`, `archer`, `defender`, `swordsman`, `mortar`, `mystic`, `titan`) across all 4 factions (`blue`, `red`, `amber`, `teal`) with crisp 4-direction idle strips (`*_4dir.png`), thumbnails (`*_front.png`, `*_back.png`), and dedicated **6×4 attack animation sheets** (`*_attack.png`).
   - Added importers: [import_uploaded_attacks.py](tools/art_gen/import_uploaded_attacks.py) (`defender`, `warrior`), [import_uploaded_titan.py](tools/art_gen/import_uploaded_titan.py), [import_uploaded_rider.py](tools/art_gen/import_uploaded_rider.py), [import_uploaded_mystic.py](tools/art_gen/import_uploaded_mystic.py), and [import_uploaded_batch_units.py](tools/art_gen/import_uploaded_batch_units.py) (`archer`, `mortar`, `swordsman`), plus updated `scout`.

@@ -130,14 +130,16 @@ func is_heavy() -> bool:
 	return has_keyword("heavy")
 
 
+func has_skirmisher_escape() -> bool:
+	return is_awakened and relic_id == "skirmishers_sigil"
+
+
 func can_move() -> bool:
 	if not alive or frozen or stunned:
 		return false
-	if not moved_this_turn:
-		return true
-	if acted_this_turn and has_keyword("escape") and not escape_used:
-		return true
-	return false
+	if not acted_this_turn:
+		return not moved_this_turn
+	return has_skirmisher_escape() and not escape_used
 
 
 func can_standard_attack() -> bool:
@@ -153,7 +155,11 @@ func can_standard_attack() -> bool:
 func can_use_ability() -> bool:
 	if not alive or frozen or stunned or acted_this_turn or ability_used_this_turn:
 		return false
-	return get_active_ability_id() != ""
+	var aid := get_active_ability_id()
+	if aid == "":
+		return false
+	var adef := GameData.get_ability_def(aid)
+	return not bool(adef.get("passive", false))
 
 
 func check_veteran_promotion() -> bool:

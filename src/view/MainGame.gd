@@ -184,7 +184,7 @@ func _build_scene_tree() -> void:
 	selection_panel.anchor_right = 1.0
 	selection_panel.anchor_top = 0.0
 	selection_panel.anchor_bottom = 1.0
-	selection_panel.offset_left = -330
+	selection_panel.offset_left = -378
 	selection_panel.offset_right = -8
 	selection_panel.offset_top = 56
 	selection_panel.offset_bottom = -10
@@ -336,7 +336,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif armed_target_cell != Vector2i(-1, -1):
 				armed_target_cell = Vector2i(-1, -1)
 				_refresh_all()
-			elif action_mode == "ability":
+			elif action_mode != "normal":
 				action_mode = "normal"
 				_refresh_all()
 			else:
@@ -415,8 +415,8 @@ func _on_tile_clicked(cell: Vector2i) -> void:
 			_refresh_all()
 			return
 
-	# 2. If clicking a valid Standard Attack target (2-click Into the Breach confirmation!)
-	if sel_u != null and action_mode == "normal" and overlay_view.attack_cells.has(cell):
+	# 2. If aiming a Standard Attack (2-click Into the Breach confirmation!)
+	if sel_u != null and action_mode == "attack" and overlay_view.attack_cells.has(cell):
 		if armed_target_cell != cell:
 			armed_target_cell = cell
 			AudioManager.play("click")
@@ -425,6 +425,7 @@ func _on_tile_clicked(cell: Vector2i) -> void:
 		armed_target_cell = Vector2i(-1, -1)
 		if TurnManager.standard_attack(state, sel_u.id, cell, ev):
 			undo_mgr.clear()
+			action_mode = "normal"
 			_handle_sim_events(ev)
 			selected_cell = sel_u.pos if sel_u.alive else cell
 			_refresh_all()
@@ -487,6 +488,12 @@ func _on_panel_action(action: String, payload: Dictionary) -> void:
 	var ev: Array[SimEvent] = []
 	var tr_id := state.active_tribe_id
 	match action:
+		"toggle_attack":
+			var uid := int(payload.get("unit_id", -1))
+			selected_unit_id = uid
+			armed_target_cell = Vector2i(-1, -1)
+			action_mode = "normal" if action_mode == "attack" else "attack"
+			AudioManager.play("click")
 		"toggle_ability":
 			var uid := int(payload.get("unit_id", -1))
 			selected_unit_id = uid
@@ -994,10 +1001,11 @@ func _refresh_all() -> void:
 			overlay_view.ability_cells = AbilityResolver.get_valid_targets(state, sel_u)
 			var adef := GameData.get_ability_def(sel_u.get_active_ability_id())
 			overlay_view.ability_color = Color(str(adef.get("color", "#38e8ff")))
+		elif action_mode == "attack" and sel_u.can_standard_attack():
+			overlay_view.attack_cells = MovementResolver.get_standard_attack_targets(state, sel_u)
 		else:
 			action_mode = "normal"
 			overlay_view.reachable_cells = MovementResolver.get_reachable_tiles(state, sel_u)
-			overlay_view.attack_cells = MovementResolver.get_standard_attack_targets(state, sel_u)
 
 	_update_hover_preview()
 	board_view.mark_dirty()

@@ -8,7 +8,10 @@ static func start_tribe_turn(state: GameState, tribe_id: int, events: Array[SimE
 	if tr == null or tr.eliminated:
 		return
 
-	# Phase 1: Upkeep & Hazard Tick (hazards tick at start of round when Tribe 0 begins, or each player's turn)
+	# Phase 1: Auto-capture held neutral Villages & enemy Cities (if capturing unit survived!)
+	_auto_capture_held_sites(state, tribe_id, events)
+
+	# Hazard Tick (hazards tick at start of round when Tribe 0 begins)
 	if tribe_id == 0 and state.turn > 1:
 		HazardSystem.process_turn_start_hazards(state, events)
 
@@ -49,7 +52,7 @@ static func move_unit(state: GameState, unit_id: int, target_pos: Vector2i, even
 	u.face_toward(target_pos - old_pos)
 	u.pos = target_pos
 	u.moved_distance += dist
-	if u.moved_this_turn and u.acted_this_turn and u.has_keyword("escape"):
+	if u.acted_this_turn and u.has_skirmisher_escape():
 		u.escape_used = true
 	else:
 		u.moved_this_turn = true
@@ -149,6 +152,46 @@ static func standard_attack(state: GameState, attacker_id: int, target_pos: Vect
 	return true
 
 
+static func _auto_capture_held_sites(state: GameState, tribe_id: int, events: Array[SimEvent]) -> void:
+	var tr := state.get_tribe(tribe_id)
+	if tr == null or tr.eliminated:
+		return
+	for u in state.get_tribe_units(tribe_id):
+		if not u.alive:
+			continue
+		var tile := state.get_tile(u.pos)
+		if tile == null:
+			continue
+		var city := state.get_city_at(u.pos)
+		if tile.is_village and city == null:
+			tile.is_village = false
+			var new_city := CitySim.new()
+			new_city.name = "Outpost %d" % state.next_city_id
+			new_city.owner_tribe_id = tr.id
+			new_city.pos = u.pos
+			new_city.level = 1
+			state.add_city(new_city)
+			tr.score += 200
+			u.ruins_or_captures += 1
+			u.check_veteran_promotion()
+			EconomySystem.update_trade_connections(state, tr.id, events)
+			events.append(SimEvent.make("CAPTURE", u.pos, u.pos, 0, "village", "Founded %s!" % new_city.name, u.id))
+		elif city != null and city.owner_tribe_id != tr.id:
+			var old_owner := city.owner_tribe_id
+			city.owner_tribe_id = tr.id
+			city.connected_to_capital = false
+			tr.score += 350
+			u.ruins_or_captures += 1
+			u.check_veteran_promotion()
+			EconomySystem.update_trade_connections(state, tr.id, events)
+			events.append(SimEvent.make("CAPTURE", u.pos, u.pos, 0, "city", "Captured %s!" % city.name, u.id))
+			_check_victory(state, events)
+			if old_owner >= 0 and state.get_tribe_cities(old_owner).is_empty():
+				var old_tr := state.get_tribe(old_owner)
+				if old_tr != null:
+					old_tr.eliminated = true
+
+
 static func claim_ruin_or_capture(state: GameState, unit_id: int, events: Array[SimEvent]) -> bool:
 	var u := state.get_unit_by_id(unit_id)
 	if u == null or u.acted_this_turn or u.frozen or u.stunned:
@@ -158,44 +201,8 @@ static func claim_ruin_or_capture(state: GameState, unit_id: int, events: Array[
 	if tr == null or tile == null:
 		return false
 
-	# 1. Capture neutral Village (Polytopia rule: must hold until NEXT turn!) or hostile City
-	var city := state.get_city_at(u.pos)
-	if tile.is_village and city == null:
-		if u.village_entered_turn == state.turn:
-			return false
-		tile.is_village = false
-		var new_city := CitySim.new()
-		new_city.name = "Outpost %d" % state.next_city_id
-		new_city.owner_tribe_id = tr.id
-		new_city.pos = u.pos
-		new_city.level = 1
-		state.add_city(new_city)
-		tr.score += 200
-		u.ruins_or_captures += 1
-		u.check_veteran_promotion()
-		u.acted_this_turn = true
-		EconomySystem.update_trade_connections(state, tr.id, events)
-		events.append(SimEvent.make("CAPTURE", u.pos, u.pos, 0, "village", "Founded %s!" % new_city.name, u.id))
-		return true
-
-	if city != null and city.owner_tribe_id != tr.id:
-		var old_owner := city.owner_tribe_id
-		city.owner_tribe_id = tr.id
-		city.connected_to_capital = false
-		tr.score += 350
-		u.ruins_or_captures += 1
-		u.check_veteran_promotion()
-		u.acted_this_turn = true
-		EconomySystem.update_trade_connections(state, tr.id, events)
-		events.append(SimEvent.make("CAPTURE", u.pos, u.pos, 0, "city", "Captured %s!" % city.name, u.id))
-		_check_victory(state, events)
-		if old_owner >= 0 and state.get_tribe_cities(old_owner).is_empty():
-			var old_tr := state.get_tribe(old_owner)
-			if old_tr != null:
-				old_tr.eliminated = true
-		return true
-
-	# 2. Claim Ruin
+	# Neutral Villages & enemy Cities auto-capture at the start of the holder's next turn.
+	# Claim Ruin remains manual (1 action).
 	if tile.ruin != "" and not tile.ruin_claimed:
 		var ruin_id := tile.ruin
 		tile.ruin_claimed = true

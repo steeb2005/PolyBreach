@@ -22,6 +22,8 @@ var _last_fire_frame: int = 0
 var _has_burning_forest: bool = false
 var _last_water_frame: int = 0
 var _has_water: bool = false
+var _last_city_fire_frame: int = 0
+var _burning_city_entries: Array[Dictionary] = []
 var _prev_state_ref: GameState = null
 var _prev_reveal_tribe: int = -1
 var _prev_revealed: Dictionary = {}
@@ -34,6 +36,7 @@ const FOG_CLEAR_FRAMES: int = 7
 # Split child layers so the 196-400 static tiles NEVER rebuild while panning/idling
 # and the red silhouette shader ONLY touches the few threatened/attacking sprites!
 var _static_layer: Node2D
+var _siege_layer: Node2D
 var _red_outline_layer: Node2D
 var _dynamic_layer: Node2D
 var _ui_badge_layer: Node2D
@@ -41,6 +44,7 @@ var _ui_badge_layer: Node2D
 const UNIT_SHEET_SCALE: float = 0.64
 const UNIT_STRIP_SCALE: float = 0.64
 const TITAN_STRIP_SCALE: float = 0.68
+const SHIP_STRIP_SCALE: float = 0.78
 const MOB_DRAW_SCALE: float = 0.64
 const BOSS_MOB_SCALE: float = 0.68
 const IDLE_DYN_INTERVAL: float = 0.16 # ~6 FPS for fire/idle sheet frames; 60 FPS during active anims
@@ -62,6 +66,11 @@ func _ready() -> void:
 	_static_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_static_layer.draw.connect(_draw_static_board)
 	add_child(_static_layer)
+
+	_siege_layer = Node2D.new()
+	_siege_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_siege_layer.draw.connect(_draw_siege_cities)
+	add_child(_siege_layer)
 
 	_red_outline_layer = Node2D.new()
 	_red_outline_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -89,6 +98,8 @@ func mark_dirty() -> void:
 	_update_fog_clear_triggers()
 	if _static_layer != null:
 		_static_layer.queue_redraw()
+	if _siege_layer != null:
+		_siege_layer.queue_redraw()
 	if _red_outline_layer != null:
 		_red_outline_layer.queue_redraw()
 	if _dynamic_layer != null:
@@ -197,6 +208,11 @@ func _process(delta: float) -> void:
 		var wf := int(floor(_anim_time * 2.2)) % 4
 		if wf != _last_water_frame:
 			redraw_static = true
+	if not _burning_city_entries.is_empty():
+		var cf := int(floor(_anim_time * 6.0)) % 4
+		if cf != _last_city_fire_frame:
+			_last_city_fire_frame = cf
+			_siege_layer.queue_redraw()
 	if redraw_static:
 		_static_layer.queue_redraw()
 	var animating := false
@@ -283,6 +299,7 @@ func _draw_static_board() -> void:
 	_last_water_frame = water_frame
 	_has_burning_forest = false
 	_has_water = false
+	_burning_city_entries.clear()
 
 	for s in range(w + h - 1):
 		for r in range(h):
@@ -326,36 +343,53 @@ func _draw_static_board() -> void:
 				_draw_auto_road(_static_layer, cell, city_by_pos)
 
 			var city: CitySim = city_by_pos.get(cell, null)
-			if tile.resource != "" and tile.building == "" and city == null:
-				var res_tex := _get_tex("tiles/resource_%s.png" % tile.resource)
-				if res_tex != null:
-					_static_layer.draw_texture_rect(res_tex, Rect2(origin, tile_sz), false)
+			var is_capturing := _is_site_being_captured(cell, city, tile)
+			var burning_sheet: Texture2D = _get_burning_city_sheet(city) if is_capturing else null
+			if burning_sheet != null:
+				_burning_city_entries.append({ "origin": origin, "sheet": burning_sheet })
+			else:
+				if tile.resource != "" and tile.building == "" and city == null:
+					var res_tex := _get_tex("tiles/resource_%s.png" % tile.resource)
+					if res_tex != null:
+						_static_layer.draw_texture_rect(res_tex, Rect2(origin, tile_sz), false)
 
-			if city != null:
-				var ctex := _get_city_tex(city)
-				if ctex != null:
-					_static_layer.draw_texture_rect(ctex, Rect2(origin, tile_sz), false)
-			elif tile.is_village:
-				var vtex := _get_tex("structures/village.png")
-				if vtex != null:
-					_static_layer.draw_texture_rect(vtex, Rect2(origin, tile_sz), false)
-			elif tile.building != "":
-				var btex := _get_building_tex(tile)
-				if btex != null:
-					_static_layer.draw_texture_rect(btex, Rect2(origin, tile_sz), false)
-			elif tile.ruin != "" and not tile.ruin_claimed:
-				var rtex: Texture2D = null
-				if tile.ruin == "ancient_armory" and tile.dropped_relic != "":
-					rtex = _get_tex("structures/ancient_armory_%s.png" % tile.dropped_relic)
-				if rtex == null:
-					rtex = _get_tex("structures/%s.png" % tile.ruin)
-				if rtex != null:
-					_static_layer.draw_texture_rect(rtex, Rect2(origin, tile_sz), false)
+				if city != null:
+					var ctex := _get_city_tex(city)
+					if ctex != null:
+						_static_layer.draw_texture_rect(ctex, Rect2(origin, tile_sz), false)
+				elif tile.is_village:
+					var vtex := _get_tex("structures/village.png")
+					if vtex != null:
+						_static_layer.draw_texture_rect(vtex, Rect2(origin, tile_sz), false)
+				elif tile.building != "":
+					var btex := _get_building_tex(tile)
+					if btex != null:
+						_static_layer.draw_texture_rect(btex, Rect2(origin, tile_sz), false)
+				elif tile.ruin != "" and not tile.ruin_claimed:
+					var rtex: Texture2D = null
+					if tile.ruin == "ancient_armory" and tile.dropped_relic != "":
+						rtex = _get_tex("structures/ancient_armory_%s.png" % tile.dropped_relic)
+					if rtex == null:
+						rtex = _get_tex("structures/%s.png" % tile.ruin)
+					if rtex != null:
+						_static_layer.draw_texture_rect(rtex, Rect2(origin, tile_sz), false)
 
 			# Front border walls (SE, SW) render AFTER this tile's terrain/structures,
 			# and BEFORE subsequent southern tiles so mountains/structures in front naturally occlude them!
 			if tile.owner_city_id != -1 and border_col.a > 0.0:
 				_draw_territory_wall_edges(_static_layer, cell, tile.owner_city_id, border_col, false)
+
+
+# ==============================================================================
+# LAYER 1.5: ANIMATED BESIEGED CITIES (1-2 draw calls @ 6 Hz, zero static rebuilds!)
+# ==============================================================================
+func _draw_siege_cities() -> void:
+	if _burning_city_entries.is_empty():
+		return
+	var tile_sz := Vector2(IsoGrid.TILE_W, IsoGrid.TILE_PAD + IsoGrid.TILE_H + IsoGrid.TILE_D)
+	var src := Rect2(float(_last_city_fire_frame) * 144.0, 0.0, 144.0, 192.0)
+	for entry: Dictionary in _burning_city_entries:
+		_siege_layer.draw_texture_rect_region(entry["sheet"], Rect2(entry["origin"], tile_sz), src, Color.WHITE)
 
 
 # ==============================================================================
@@ -685,6 +719,21 @@ func _get_unit_draw_info(u: UnitSim) -> Dictionary:
 	else:
 		var tr := state.get_tribe(u.tribe_id)
 		var fcol := tr.faction_color if tr != null else "blue"
+		var ship_type := _get_watercraft_type(u, tr, active_anim)
+		if ship_type != "":
+			var ship_tex := _get_tex("units/ships/%s_4dir.png" % ship_type)
+			if ship_tex != null:
+				var fw := float(ship_tex.get_width()) / 4.0
+				var fh := float(ship_tex.get_height())
+				var dw := fw * SHIP_STRIP_SCALE
+				var dh := fh * SHIP_STRIP_SCALE
+				var lunge := _calc_lunge(active_anim, dir_idx)
+				var bob := sin(_anim_time * 2.4 + float(u.id) * 1.7) * 1.0
+				return {
+					"tex": ship_tex,
+					"dst": Rect2(Vector2(foot.x - dw * 0.5 + lunge.x, foot.y - dh + 6.0 + lunge.y + bob).round(), Vector2(dw, dh)),
+					"src": Rect2(float(dir_idx) * fw, 0.0, fw, fh),
+				}
 		var atk_tex := _get_tex("units/%s/%s_attack.png" % [fcol, u.unit_type])
 		var strip_tex := _get_tex("units/%s/%s_4dir.png" % [fcol, u.unit_type])
 		if atk_tex != null and is_attack:
@@ -733,11 +782,52 @@ func _calc_lunge(active_anim: Dictionary, dir_idx: int) -> Vector2:
 	return Vector2(0, -3.5 * prog)
 
 
+func _get_watercraft_type(u: UnitSim, tr: TribeSim, active_anim: Dictionary) -> String:
+	if u.is_mob or u.has_keyword("flying"):
+		return ""
+	var check_pos: Vector2i = u.pos
+	if not active_anim.is_empty() and str(active_anim.get("kind", "")) == "walk_slide":
+		check_pos = active_anim.get("to", u.pos)
+	var tile := state.get_tile(check_pos)
+	if tile == null or tile.terrain != "water" or tile.has_causeway:
+		return ""
+	if tr != null:
+		if tr.has_tech("navigation"):
+			return "bomber_ship"
+		if tr.has_tech("ramming"):
+			return "rammer_ship"
+		if tr.has_tech("sailing"):
+			return "scout_ship"
+	return "raft"
+
+
 func _get_city_tex(city: CitySim) -> Texture2D:
 	var lvl := clampi(city.level, 1, 5)
 	if city.has_wall and lvl >= 3:
 		return _get_tex("structures/city_l%d_walled.png" % lvl)
 	return _get_tex("structures/city_l%d.png" % lvl)
+
+
+func _is_site_being_captured(cell: Vector2i, city: CitySim, tile: TileDataSim) -> bool:
+	var occ := state.get_unit_at(cell)
+	if occ == null or not occ.alive or occ.is_mob:
+		return false
+	if city != null and city.owner_tribe_id != occ.tribe_id:
+		return true
+	if tile != null and tile.is_village and city == null:
+		return true
+	return false
+
+
+func _get_burning_city_sheet(city: CitySim) -> Texture2D:
+	if city == null:
+		return _get_tex("structures/city_l1_burning_sheet.png")
+	var lvl := clampi(city.level, 1, 5)
+	if city.has_wall and lvl >= 3:
+		return _get_tex("structures/city_l%d_walled_burning_sheet.png" % lvl)
+	if lvl >= 5:
+		return _get_tex("structures/city_l4_burning_sheet.png")
+	return _get_tex("structures/city_l%d_burning_sheet.png" % lvl)
 
 
 func _get_terrain_tex(tile: TileDataSim, fire_frame: int, water_frame: int) -> Texture2D:

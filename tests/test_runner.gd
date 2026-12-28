@@ -13,6 +13,8 @@ func _init() -> void:
 	_test_relic_abilities_and_preview()
 	_test_economy_tech_and_relic_drop()
 	_test_turn6_worked_scenario()
+	_test_move_before_attack()
+	_test_auto_capture_on_next_turn()
 	_test_map_gen_and_ai_soak()
 	print("=================================================")
 	print("Results: %d passed, %d failed" % [passed, failed])
@@ -59,7 +61,7 @@ func _make_basic_state(w: int = 8, h: int = 8) -> GameState:
 
 func _test_data_loaded() -> void:
 	assert_eq(GameData.units.size(), 9, "9 playable units (8 classes + Titan)")
-	assert_eq(GameData.relics.size(), 6, "6 core Relics")
+	assert_eq(GameData.relics.size(), 7, "7 core Relics")
 	assert_eq(GameData.techs.size(), 25, "5 branches x 5 techs = 25 techs")
 	assert_eq(GameData.mobs.size(), 6, "6 neutral map mobs")
 	assert_eq(GameData.ruins.size(), 6, "6 ruin types")
@@ -217,6 +219,91 @@ func _test_turn6_worked_scenario() -> void:
 
 	HazardSystem.process_turn_start_hazards(s, ev)
 	assert_eq(beetle_b.hp, 4, "Burning Forest ticked 1 Fire dmg onto Beetle B (5 -> 4)")
+
+
+func _test_move_before_attack() -> void:
+	var s := _make_basic_state()
+	var ev: Array[SimEvent] = []
+	var w := s.add_unit(UnitSim.create_playable(0, 0, "warrior", Vector2i(2, 2)))
+	var enemy := s.add_unit(UnitSim.create_playable(0, 1, "defender", Vector2i(3, 2)))
+
+	# Attacking first prevents moving afterwards
+	assert_true(TurnManager.standard_attack(s, w.id, enemy.pos, ev), "Warrior can attack before moving")
+	assert_true(not w.moved_this_turn, "Warrior has not moved yet")
+	assert_true(not w.can_move(), "Warrior cannot move after attacking")
+	assert_eq(MovementResolver.get_reachable_tiles(s, w).size(), 0, "No reachable tiles after attacking")
+	assert_true(not TurnManager.move_unit(s, w.id, Vector2i(1, 2), ev)["ok"], "move_unit rejects move after attacking")
+
+	# Rider without Skirmisher's Sigil cannot move after attacking
+	var r := s.add_unit(UnitSim.create_playable(0, 0, "rider", Vector2i(2, 4)))
+	var enemy2 := s.add_unit(UnitSim.create_playable(0, 1, "defender", Vector2i(3, 4)))
+	assert_true(TurnManager.move_unit(s, r.id, Vector2i(2, 5), ev)["ok"], "Rider can move first")
+	assert_true(r.can_standard_attack(), "Rider with Dash can still attack after moving")
+	r.pos = Vector2i(2, 4)
+	assert_true(TurnManager.standard_attack(s, r.id, enemy2.pos, ev), "Rider attacks after moving")
+	assert_true(not r.can_move(), "Rider cannot move after attacking")
+
+	# Skirmisher's Sigil passive relic grants 1 post-attack move (Attack -> Move AND Move -> Attack -> Move)
+	var sk := s.add_unit(UnitSim.create_playable(0, 0, "warrior", Vector2i(5, 2)))
+	sk.is_awakened = true
+	sk.relic_id = "skirmishers_sigil"
+	var enemy3 := s.add_unit(UnitSim.create_playable(0, 1, "defender", Vector2i(6, 2)))
+	assert_true(not sk.can_use_ability(), "Skirmisher's Sigil is passive (not an active ability)")
+	assert_true(TurnManager.standard_attack(s, sk.id, enemy3.pos, ev), "Skirmisher attacks before moving")
+	assert_true(sk.can_move(), "Skirmisher's Sigil allows moving after attacking")
+	assert_true(TurnManager.move_unit(s, sk.id, Vector2i(4, 2), ev)["ok"], "Skirmisher moves after attacking")
+	assert_true(not sk.can_move(), "Skirmisher cannot move a second time after using post-attack move")
+
+	var sk2 := s.add_unit(UnitSim.create_playable(0, 0, "rider", Vector2i(5, 5)))
+	sk2.is_awakened = true
+	sk2.relic_id = "skirmishers_sigil"
+	var enemy4 := s.add_unit(UnitSim.create_playable(0, 1, "defender", Vector2i(6, 5)))
+	assert_true(TurnManager.move_unit(s, sk2.id, Vector2i(5, 4), ev)["ok"], "Skirmisher Rider moves first")
+	sk2.pos = Vector2i(5, 5)
+	assert_true(TurnManager.standard_attack(s, sk2.id, enemy4.pos, ev), "Skirmisher Rider attacks after moving")
+	assert_true(sk2.can_move(), "Skirmisher Rider can escape after Move -> Attack")
+	assert_true(TurnManager.move_unit(s, sk2.id, Vector2i(4, 5), ev)["ok"], "Skirmisher Rider escapes 1x")
+	assert_true(not sk2.can_move(), "Skirmisher Rider escape is consumed")
+
+
+func _test_auto_capture_on_next_turn() -> void:
+	var s := _make_basic_state()
+	var ev: Array[SimEvent] = []
+	# 1. Neutral village auto-captures at start of holder's next turn without manual click
+	s.get_tile(Vector2i(2, 2)).is_village = true
+	var u := s.add_unit(UnitSim.create_playable(0, 0, "warrior", Vector2i(2, 2)))
+	assert_true(not TurnManager.claim_ruin_or_capture(s, u.id, ev), "Village capture no longer manual click")
+	assert_true(s.get_tile(Vector2i(2, 2)).is_village, "Village stays unclaimed during current turn")
+	s.turn = 2
+	TurnManager.start_tribe_turn(s, 0, ev)
+	assert_true(not s.get_tile(Vector2i(2, 2)).is_village, "Village converted on next turn start")
+	assert_true(s.get_city_at(Vector2i(2, 2)) != null and s.get_city_at(Vector2i(2, 2)).owner_tribe_id == 0, "Founded city belongs to holder")
+
+	# 2. Enemy city auto-captures if attacker survives until next turn
+	var ec := CitySim.new()
+	ec.name = "Enemy Keep"
+	ec.owner_tribe_id = 1
+	ec.pos = Vector2i(5, 5)
+	ec.level = 2
+	s.add_city(ec)
+	var u2 := s.add_unit(UnitSim.create_playable(0, 0, "warrior", Vector2i(5, 5)))
+	assert_eq(ec.owner_tribe_id, 1, "Enemy city stays enemy during current turn")
+	s.turn = 3
+	TurnManager.start_tribe_turn(s, 0, ev)
+	assert_eq(ec.owner_tribe_id, 0, "Enemy city auto-captured on surviving next turn")
+
+	# 3. Killed unit before next turn does NOT capture
+	var ec2 := CitySim.new()
+	ec2.name = "Safe Keep"
+	ec2.owner_tribe_id = 1
+	ec2.pos = Vector2i(6, 6)
+	ec2.level = 2
+	s.add_city(ec2)
+	var u3 := s.add_unit(UnitSim.create_playable(0, 0, "warrior", Vector2i(6, 6)))
+	u3.alive = false
+	s.turn = 4
+	TurnManager.start_tribe_turn(s, 0, ev)
+	assert_eq(ec2.owner_tribe_id, 1, "Dead unit does not capture enemy city")
 
 
 func _test_map_gen_and_ai_soak() -> void:

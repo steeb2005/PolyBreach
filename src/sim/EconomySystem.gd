@@ -146,7 +146,7 @@ static func get_building_cost(state: GameState, pos: Vector2i, building_id: Stri
 	return cost
 
 
-static func can_build(state: GameState, tribe_id: int, pos: Vector2i, building_id: String) -> bool:
+static func can_build(state: GameState, tribe_id: int, pos: Vector2i, building_id: String, check_cost: bool = true) -> bool:
 	var t := state.get_tile(pos)
 	var tr := state.get_tribe(tribe_id)
 	var bdef := GameData.get_building_def(building_id)
@@ -177,8 +177,12 @@ static func can_build(state: GameState, tribe_id: int, pos: Vector2i, building_i
 		var req_res := str(bdef.get("requires_resource", ""))
 		if req_res != "" and t.resource != req_res:
 			return false
+		if building_id in ["firebreak_trench", "oil_moat"] and t.resource == "crop":
+			return false
 
-	return tr.stars >= get_building_cost(state, pos, building_id)
+	if check_cost:
+		return tr.stars >= get_building_cost(state, pos, building_id)
+	return true
 
 
 static func construct_building(state: GameState, tribe_id: int, pos: Vector2i, building_id: String, events: Array[SimEvent]) -> bool:
