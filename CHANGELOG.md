@@ -12,7 +12,13 @@ All notable changes to **PolyBreach** (Godot 4.7.2) are documented here.
   - Fixed flipped source frames (`rider` Row 0 Col 2, `mystic` Row 2 Col 5, `swordsman` Row 2 Col 5, `scout` Row 2 Col 5), cleared enclosed white gaps on `titan`, and matched `titan_attack.png` scale to `TITAN_STRIP_SCALE` (`0.68`) in [BoardView.gd](src/view/BoardView.gd).
 - Switched `warrior` and `flame_imp` idle/walk rendering from continuous 6×12 animated sheets to static `*_4dir.png` strips (keeping only the 4-direction attack rows as `*_attack.png`). Moved the original full `*_sheet.png` files into `references/sprite_sheets/`.
 - Replaced **Chain Wraith** (`chain_wraith_4dir.png`, `chain_wraith.png`) and **Cinder Dragon** (`cinder_dragon_4dir.png`, `cinder_dragon.png`) with new 4-direction pixel-art sprites.
-- Added **flying arrow projectile VFX** ([arrow_4dir.png](assets/sprites/vfx/arrow_4dir.png)) for Archer standard attacks and fiery **Ember Arrow** shots via [VfxLayer.gd](src/view/VfxLayer.gd), [TurnManager.gd](src/sim/TurnManager.gd), [AbilityResolver.gd](src/sim/AbilityResolver.gd), and [MainGame.gd](src/view/MainGame.gd).
+- Added **flying projectile VFX & deferred impacts** via [VfxLayer.gd](src/view/VfxLayer.gd), [BoardView.gd](src/view/BoardView.gd), [TurnManager.gd](src/sim/TurnManager.gd), [AbilityResolver.gd](src/sim/AbilityResolver.gd), and [MainGame.gd](src/view/MainGame.gd):
+  - **Archer** fires [arrow_4dir.png](assets/sprites/vfx/arrow_4dir.png) (flat `0.42s` at 1 tile; parabolic arc `0.58–0.85s` with tangent pitch rotation at 2+ tiles; fiery tint for **Ember Arrow**).
+  - **Mortar** fires [cannonball.png](assets/sprites/vfx/cannonball.png) (high parabolic lob with gliding shadow + impact ring, including **Shock Shell**).
+  - **Deferred projectile impact:** Visual damage, HP drops, knockback, death removal, popups, SFX, and Victory modal wait until the arrow/cannonball physically lands (`_impact_holds` in `BoardView.gd`, `projectile_impacted` signal in `VfxLayer.gd`).
+  - **Melee kill auto-advance:** Plays the full attack animation on the original tile first (`0.50s`), then smoothly slides onto the defeated enemy's tile (`0.28s`).
+- Updated `archer_attack.png`, `mystic_attack.png`, and `mortar_attack.png` across all 4 factions to projectile-free attack sheets.
+- Fixed crash in [MainGame.gd](src/view/MainGame.gd) (`ev.target_unit_id` → `ev.target_id`).
 
 ### Terrain, Structures & Map Rendering
 - Added **6 seamless Field variants** (`field_0.png`–`field_5.png`) via [build_seamless_fields.py](tools/art_gen/build_seamless_fields.py) with weighted spatial hashing in [BoardView.gd](src/view/BoardView.gd) so grass blends organically with rare pebble accents (`~7%`).
@@ -20,7 +26,10 @@ All notable changes to **PolyBreach** (Godot 4.7.2) are documented here.
 - Fixed **Burning Forest clipping** over southern tiles/borders/buildings by moving its 3 Hz frame toggle inside `_static_layer` in exact diagonal painter order ([BoardView.gd](src/view/BoardView.gd)).
 - Replaced all **Cities** with 8 rebuilt sprites (`city_l1`–`city_l5`, plus `city_l3_walled`–`city_l5_walled`) via [import_uploaded_cities.py](tools/art_gen/import_uploaded_cities.py). Removed the separate `city_wall.png` overlay and updated [BoardView.gd](src/view/BoardView.gd), [SelectionPanel.gd](src/ui/SelectionPanel.gd), [DebugMenu.gd](src/ui/DebugMenu.gd), and [fit_structures_to_tile.py](tools/art_gen/fit_structures_to_tile.py).
 - Replaced static `road.png` with **procedural auto-connecting isometric roads** in [BoardView.gd](src/view/BoardView.gd) that automatically connect and straighten between adjacent roads, causeways, cities, villages, ports, and war harbors. Removed `road.png` from assets and the Preview Gallery.
-- Replaced **Forgotten Vault** (`forgotten_vault.png`) with the new mossy stone dome tomb sprite.
+- Upgraded **City Borders** to a depth-sorted translucent vertical wall (`15 px` tall) in [BoardView.gd](src/view/BoardView.gd) — back edges draw before tiles/mountains, front edges draw after tiles and occlude behind southern tiles.
+- Upgraded all **6 Relics** to crisp `40×40` gothic diamond icons (`assets/sprites/relics/*.png`), rendered in a `20×20` on-board footprint.
+- Added **6 relic-specific Ancient Armory shrines** (`ancient_armory_<relic>.png`) via [import_uploaded_armories.py](tools/art_gen/import_uploaded_armories.py), auto-selected in [BoardView.gd](src/view/BoardView.gd) and listed in [DebugMenu.gd](src/ui/DebugMenu.gd).
+- Replaced **Forgotten Vault** (`forgotten_vault.png`) with the new mossy stone dome tomb sprite, and updated **Abandoned Foundry** (`abandoned_foundry.png`), compact **Sawmill** (`sawmill.png`, `80×81`), compact **Forge** (`forge.png`, `77×82`), and smaller **Scholar's Obelisk** (`scholars_obelisk.png`, `61×87`).
 - Added **4-direction Beach auto-orientation** and post-sculpt validation in [MapGenerator.gd](src/sim/MapGenerator.gd) so generated beaches always orthogonally border real `water` tiles (with [BoardView.gd](src/view/BoardView.gd) prioritizing `water` over `ice`/`cracked_ice`).
 - Added a **7-frame Fog Clear bursting cloud animation** ([fog_clear_sheet.png](assets/sprites/tiles/fog_clear_sheet.png)) via [import_uploaded_fog_clear.py](tools/art_gen/import_uploaded_fog_clear.py) that plays once whenever fog lifts on newly revealed tiles while keeping `fog_0.png` unchanged on unexplored tiles.
 
@@ -28,6 +37,9 @@ All notable changes to **PolyBreach** (Godot 4.7.2) are documented here.
 - Minimized the **Gothic City Banner** in [BoardView.gd](src/view/BoardView.gd) from `78×22 px` down to `38–56×13 px` with full-width `2.5 px` golden population pips, tucked neatly onto the city's own tile so it stops covering tiles below (shifting slightly when a unit stands inside the city).
 - Added **2×2 px Move (cyan/white) and Action (gold/crimson) micro-pips** next to the HP bar for the active player's units in [BoardView.gd](src/view/BoardView.gd).
 - Fixed **Unclaimed Village** sidebar display in [SelectionPanel.gd](src/ui/SelectionPanel.gd) to show a dedicated village card with `village.png`, coordinates, and capture info (plus Road / Stone Causeway detail lines).
+- **Gameplay rules:**
+  - **Mountains grant `+1` bonus fog vision** (minimum radius `2`, Scouts `3`) via `GameState.get_effective_vision(u)` in [GameState.gd](src/sim/GameState.gd).
+  - **Polytopia village capture rule:** Stepping, advancing, or being pushed onto an unclaimed village records `village_entered_turn = state.turn` ([UnitSim.gd](src/sim/UnitSim.gd), [DisplacementResolver.gd](src/sim/DisplacementResolver.gd), [TurnManager.gd](src/sim/TurnManager.gd)); capture is locked until next turn.
 - Added [.gitignore](.gitignore) configured for Godot 4, Python art scripts, temporary files, and OS/editor files.
 - Re-verified: **50/50** simulation tests passed ([test_runner.gd](tests/test_runner.gd)), **0** scene smoke test failures ([TestScenes.tscn](tests/TestScenes.tscn)).
 

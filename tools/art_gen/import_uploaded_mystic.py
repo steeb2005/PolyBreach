@@ -15,7 +15,7 @@ from PIL import Image
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OUT_UNITS = os.path.join(ROOT, "assets", "sprites", "units")
-MYSTIC_SRC = r"C:\Users\user\.gemini\antigravity\brain\5ea93e00-99dd-4a50-a025-c76bc74ff09f\.user_uploaded\media_1798380069245_52caa3a3.png"
+MYSTIC_SRC = r"C:\Users\user\.gemini\antigravity\brain\5ea93e00-99dd-4a50-a025-c76bc74ff09f\.user_uploaded\media_1798423717510_a5ac9f36.png"
 
 FACTIONS = {
     "blue": None,

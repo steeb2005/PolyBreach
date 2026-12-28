@@ -157,13 +157,22 @@ func get_city_unit_count(cid: int) -> int:
 	return n
 
 
+func get_effective_vision(u: UnitSim) -> int:
+	if u == null:
+		return 1
+	var t := get_tile(u.pos)
+	if t != null and t.terrain == "mountain":
+		return maxi(u.vision + 1, 2)
+	return u.vision
+
+
 func add_unit(u: UnitSim) -> UnitSim:
 	if u.id <= 0:
 		u.id = next_unit_id
 		next_unit_id += 1
 	units.append(u)
 	if u.tribe_id >= 0:
-		reveal_fog(u.tribe_id, u.pos, u.vision)
+		reveal_fog(u.tribe_id, u.pos, get_effective_vision(u))
 	return u
 
 

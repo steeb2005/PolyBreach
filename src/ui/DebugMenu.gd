@@ -375,7 +375,7 @@ func _rebuild_preview_gallery() -> void:
 		for s in ["village", "city_l1", "city_l2", "city_l3", "city_l4", "city_l5", "city_l3_walled", "city_l4_walled", "city_l5_walled", "lumber_hut", "sawmill", "farm", "windmill", "mine", "forge", "port", "war_harbor", "market", "grand_exchange", "watchpost", "overwatch_tower", "reliquary", "grand_shrine", "stone_causeway", "firebreak_trench", "oil_moat"]:
 			items.append({ "label": s.replace("_", " ").capitalize(), "path": "res://assets/sprites/structures/%s.png" % s })
 	elif cat == "Ruins & Relics":
-		for r in ["ancient_armory", "elemental_brazier", "forgotten_vault", "scholars_obelisk", "abandoned_foundry", "watchmans_spire"]:
+		for r in ["ancient_armory_ember_torch", "ancient_armory_frost_sigil", "ancient_armory_judgment_crest", "ancient_armory_kinetic_gauntlet", "ancient_armory_storm_conduit", "ancient_armory_void_singularity", "elemental_brazier", "forgotten_vault", "scholars_obelisk", "abandoned_foundry", "watchmans_spire"]:
 			items.append({ "label": r.replace("_", " ").capitalize(), "path": "res://assets/sprites/structures/%s.png" % r })
 		for rl in GameData.get_all_relic_ids():
 			items.append({ "label": rl.replace("_", " ").capitalize(), "path": "res://assets/sprites/relics/%s.png" % rl })

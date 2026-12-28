@@ -187,10 +187,13 @@ func _build_unit_section(state: GameState, u: UnitSim, tile: TileDataSim, city: 
 			, UiTheme.COL_BRASS)
 
 	# Claim Ruin / Capture Village or City
-	var can_claim := (tile.ruin != "" and not tile.ruin_claimed) or tile.is_village or (city != null and city.owner_tribe_id != u.tribe_id)
+	var on_unclaimed_village := tile.is_village and city == null
+	var waiting_village_hold := on_unclaimed_village and u.village_entered_turn == state.turn
+	var can_claim := (tile.ruin != "" and not tile.ruin_claimed) or on_unclaimed_village or (city != null and city.owner_tribe_id != u.tribe_id)
 	if can_claim:
-		var claim_lbl := "★ Claim Ruin" if (tile.ruin != "" and not tile.ruin_claimed) else "⚔ Capture Citadel / Village"
-		_add_button_to(_content, claim_lbl, Color("5c4318"), u.acted_this_turn or u.frozen or u.stunned, func() -> void:
+		var claim_lbl := "★ Claim Ruin" if (tile.ruin != "" and not tile.ruin_claimed) else ("⏳ Capture Ready Next Turn (Hold)" if waiting_village_hold else ("★ Capture Village (Found City)" if on_unclaimed_village else "⚔ Capture Citadel"))
+		var claim_disabled := u.acted_this_turn or u.frozen or u.stunned or waiting_village_hold
+		_add_button_to(_content, claim_lbl, Color("5c4318"), claim_disabled, func() -> void:
 			action_requested.emit("claim", { "unit_id": u.id })
 		, UiTheme.COL_GOLD)
 

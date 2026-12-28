@@ -222,7 +222,9 @@ static func push_unit(state: GameState, target: UnitSim, dir: Vector2i, dist: in
 		trigger_overwatch_towers(state, target, events)
 
 	if moved_any and target.alive and target.pos != start_pos and target.tribe_id >= 0:
-		state.reveal_fog(target.tribe_id, target.pos, target.vision)
+		var land_tile := state.get_tile(target.pos)
+		target.village_entered_turn = state.turn if (land_tile != null and land_tile.is_village and state.get_city_at(target.pos) == null) else -1
+		state.reveal_fog(target.tribe_id, target.pos, state.get_effective_vision(target))
 	return moved_any
 
 

@@ -25,13 +25,13 @@ FACTIONS = {
 SPECS = [
     {
         "name": "archer",
-        "src": r"C:\Users\user\.gemini\antigravity\brain\5ea93e00-99dd-4a50-a025-c76bc74ff09f\.user_uploaded\media_1798380228483_a04396d0.png",
+        "src": r"C:\Users\user\.gemini\antigravity\brain\5ea93e00-99dd-4a50-a025-c76bc74ff09f\.user_uploaded\media_1798421988195_5efebb31.png",
         "d_size": 64, "a_w": 76, "a_h": 64, "target_h": 50, "bot_margin": 3,
         "flip_cells": set(),
     },
     {
         "name": "mortar",
-        "src": r"C:\Users\user\.gemini\antigravity\brain\5ea93e00-99dd-4a50-a025-c76bc74ff09f\.user_uploaded\media_1798380232342_c6a45ede.png",
+        "src": r"C:\Users\user\.gemini\antigravity\brain\5ea93e00-99dd-4a50-a025-c76bc74ff09f\.user_uploaded\media_1798424564122_10c962d4.png",
         "d_size": 68, "a_w": 84, "a_h": 68, "target_h": 56, "bot_margin": 3,
         "flip_cells": set(),
     },

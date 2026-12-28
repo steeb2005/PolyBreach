@@ -34,6 +34,7 @@ var acted_this_turn: bool = false
 var ability_used_this_turn: bool = false
 var escape_used: bool = false
 var moved_distance: int = 0
+var village_entered_turn: int = -1
 
 var stunned: bool = false
 var frozen: bool = false
@@ -77,6 +78,7 @@ func clone() -> UnitSim:
 	u.ability_used_this_turn = ability_used_this_turn
 	u.escape_used = escape_used
 	u.moved_distance = moved_distance
+	u.village_entered_turn = village_entered_turn
 	u.stunned = stunned
 	u.frozen = frozen
 	u.oil_soaked = oil_soaked

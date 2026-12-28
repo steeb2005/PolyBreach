@@ -111,7 +111,7 @@ static func execute_ability(state: GameState, unit: UnitSim, target_pos: Vector2
 					var adj := state.get_unit_at(target_pos + od)
 					if adj != null and adj.tribe_id != unit.tribe_id:
 						DisplacementResolver.push_unit(state, adj, od, 1, unit, events)
-			state.reveal_fog(unit.tribe_id, unit.pos, unit.vision)
+			state.reveal_fog(unit.tribe_id, unit.pos, state.get_effective_vision(unit))
 
 		"joust_skewer":
 			var dmg := 1 + bonus + (1 if unit.has_upgrade("joust_dmg") else 0)
@@ -185,11 +185,11 @@ static func execute_ability(state: GameState, unit: UnitSim, target_pos: Vector2
 					DisplacementResolver.apply_flat_damage(state, adj, dmg, unit.tribe_id, events, false, false, unit)
 					if adj.alive:
 						DisplacementResolver.push_unit(state, adj, od, 1, unit, events)
-			state.reveal_fog(unit.tribe_id, unit.pos, unit.vision)
+			state.reveal_fog(unit.tribe_id, unit.pos, state.get_effective_vision(unit))
 
 		"shock_shell":
 			var dmg := 1 + bonus + (2 if unit.has_upgrade("shell_dmg2") else 0)
-			events.append(SimEvent.make("VFX", unit.pos, target_pos, dmg, "kinetic", "Shock Shell!"))
+			events.append(SimEvent.make("VFX", unit.pos, target_pos, dmg, "kinetic", "Shock Shell!", unit.id))
 			var center_u := state.get_unit_at(target_pos)
 			if center_u != null and center_u.alive:
 				DisplacementResolver.apply_flat_damage(state, center_u, dmg, unit.tribe_id, events, false, false, unit)

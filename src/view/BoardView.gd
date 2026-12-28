@@ -24,6 +24,7 @@ var _prev_state_ref: GameState = null
 var _prev_reveal_tribe: int = -1
 var _prev_revealed: Dictionary = {}
 var _fog_clear_anims: Dictionary = {} # Vector2i -> elapsed seconds
+var _impact_holds: Dictionary = {}   # unit_id -> { "impact_id": int, "hp": int, "pos": Vector2i }
 
 const FOG_CLEAR_DUR: float = 0.49
 const FOG_CLEAR_FRAMES: int = 7
@@ -43,7 +44,7 @@ const BOSS_MOB_SCALE: float = 0.68
 const IDLE_DYN_INTERVAL: float = 0.16 # ~6 FPS for fire/idle sheet frames; 60 FPS during active anims
 
 const FACTION_BORDER_COLORS := {
-	"blue": Color("4aa8ff"),
+	"blue": Color("5cc2ff"),
 	"red": Color("ff5252"),
 	"amber": Color("ffca47"),
 	"teal": Color("47e6c9"),
@@ -98,6 +99,43 @@ func trigger_unit_anim(unit_id: int, kind: String, dur: float = 0.48) -> void:
 	if unit_id < 0:
 		return
 	_unit_anims[unit_id] = { "kind": kind, "t": 0.0, "dur": dur }
+	_dynamic_layer.queue_redraw()
+	_red_outline_layer.queue_redraw()
+
+
+func hold_unit_for_impact(impact_id: int, unit_id: int, pre_hp: int, pre_pos: Vector2i) -> void:
+	if unit_id < 0:
+		return
+	_impact_holds[unit_id] = { "impact_id": impact_id, "hp": maxi(1, pre_hp), "pos": pre_pos }
+	mark_dirty()
+
+
+func release_impact(impact_id: int) -> void:
+	var to_erase: Array[int] = []
+	for uid: int in _impact_holds.keys():
+		if int(_impact_holds[uid]["impact_id"]) == impact_id:
+			to_erase.append(uid)
+	for uid: int in to_erase:
+		_impact_holds.erase(uid)
+	mark_dirty()
+
+
+func clear_impact_holds() -> void:
+	_impact_holds.clear()
+
+
+func trigger_advance_anim(unit_id: int, from_cell: Vector2i, to_cell: Vector2i, atk_dur: float = 0.50, slide_dur: float = 0.28) -> void:
+	if unit_id < 0:
+		return
+	_unit_anims[unit_id] = {
+		"kind": "attack_advance",
+		"from": from_cell,
+		"to": to_cell,
+		"atk_dur": atk_dur,
+		"slide_dur": slide_dur,
+		"t": 0.0,
+		"dur": atk_dur + slide_dur,
+	}
 	_dynamic_layer.queue_redraw()
 	_red_outline_layer.queue_redraw()
 
@@ -231,6 +269,16 @@ func _draw_static_board() -> void:
 				continue
 
 			var tile := state.get_tile(cell)
+			var border_col := Color.TRANSPARENT
+			if tile.owner_city_id != -1:
+				var owner_tid := state.get_tile_owner_tribe(cell)
+				var owner_tr := state.get_tribe(owner_tid)
+				if owner_tr != null:
+					border_col = FACTION_BORDER_COLORS.get(owner_tr.faction_color, Color.WHITE)
+					# Back border walls (NW, NE) render BEFORE this tile's terrain/mountains/structures
+					# so any tall mountain, forest, or building on this tile naturally stands IN FRONT of the wall!
+					_draw_territory_wall_edges(_static_layer, cell, tile.owner_city_id, border_col, true)
+
 			if tile.terrain == "burning_forest":
 				_has_burning_forest = true
 			var tile_tex := _get_terrain_tex(tile, fire_frame)
@@ -239,13 +287,6 @@ func _draw_static_board() -> void:
 
 			if _threatened_cells.has(cell):
 				_draw_itb_hazard_stripes(_static_layer, cell)
-
-			if tile.owner_city_id != -1:
-				var owner_tid := state.get_tile_owner_tribe(cell)
-				var owner_tr := state.get_tribe(owner_tid)
-				if owner_tr != null:
-					var bcol: Color = FACTION_BORDER_COLORS.get(owner_tr.faction_color, Color.WHITE)
-					_draw_territory_edges(_static_layer, cell, tile.owner_city_id, bcol)
 
 			if tile.has_causeway:
 				var rt := _get_tex("structures/stone_causeway.png")
@@ -273,9 +314,18 @@ func _draw_static_board() -> void:
 				if btex != null:
 					_static_layer.draw_texture_rect(btex, Rect2(origin, tile_sz), false)
 			elif tile.ruin != "" and not tile.ruin_claimed:
-				var rtex := _get_tex("structures/%s.png" % tile.ruin)
+				var rtex: Texture2D = null
+				if tile.ruin == "ancient_armory" and tile.dropped_relic != "":
+					rtex = _get_tex("structures/ancient_armory_%s.png" % tile.dropped_relic)
+				if rtex == null:
+					rtex = _get_tex("structures/%s.png" % tile.ruin)
 				if rtex != null:
 					_static_layer.draw_texture_rect(rtex, Rect2(origin, tile_sz), false)
+
+			# Front border walls (SE, SW) render AFTER this tile's terrain/structures,
+			# and BEFORE subsequent southern tiles so mountains/structures in front naturally occlude them!
+			if tile.owner_city_id != -1 and border_col.a > 0.0:
+				_draw_territory_wall_edges(_static_layer, cell, tile.owner_city_id, border_col, false)
 
 
 # ==============================================================================
@@ -309,11 +359,13 @@ func _draw_red_outlines() -> void:
 
 	# Threatened or telegraph-attacking units/monsters
 	for u in state.units:
-		if not u.alive:
+		var held := _impact_holds.has(u.id)
+		if not (u.alive or held):
 			continue
-		if not (_threatened_cells.has(u.pos) or _attacker_cells.has(u.pos)):
+		var upos: Vector2i = _impact_holds[u.id]["pos"] if held else u.pos
+		if not (_threatened_cells.has(upos) or _attacker_cells.has(upos)):
 			continue
-		if not state.is_tile_revealed(viewer_tribe_id, u.pos):
+		if not state.is_tile_revealed(viewer_tribe_id, upos):
 			continue
 		var draw_info := _get_unit_draw_info(u)
 		if draw_info.is_empty():
@@ -341,24 +393,30 @@ func _draw_dynamic_entities() -> void:
 			if rtex != null:
 				var bob := sin(_anim_time * 3.5 + float(tile.pos.x + tile.pos.y)) * 1.5
 				var dc := IsoGrid.grid_to_diamond_center(tile.pos)
-				_dynamic_layer.draw_texture(rtex, Vector2(dc.x - 10.0, dc.y - 20.0 + bob))
+				_dynamic_layer.draw_texture_rect(rtex, Rect2(dc.x - 10.0, dc.y - 20.0 + bob, 20.0, 20.0), false)
 
-	# 2. Live units & monsters sorted back-to-front
+	# 2. Live units & monsters sorted back-to-front (keep projectile targets visually alive until impact!)
 	var visible_units: Array[UnitSim] = []
 	for u in state.units:
-		if u.alive and state.is_tile_revealed(viewer_tribe_id, u.pos):
+		var held := _impact_holds.has(u.id)
+		if not (u.alive or held):
+			continue
+		var upos: Vector2i = _impact_holds[u.id]["pos"] if held else u.pos
+		if state.is_tile_revealed(viewer_tribe_id, upos):
 			visible_units.append(u)
 	visible_units.sort_custom(func(a: UnitSim, b: UnitSim) -> bool:
-		var da := a.pos.x + a.pos.y
-		var db := b.pos.x + b.pos.y
+		var pa: Vector2i = _impact_holds[a.id]["pos"] if _impact_holds.has(a.id) else a.pos
+		var pb: Vector2i = _impact_holds[b.id]["pos"] if _impact_holds.has(b.id) else b.pos
+		var da := pa.x + pa.y
+		var db := pb.x + pb.y
 		if da != db:
 			return da < db
-		return a.pos.y < b.pos.y
+		return pa.y < pb.y
 	)
 
 	# Batch oval shadows first, then textured unit sprites!
 	for u in visible_units:
-		_draw_ellipse(_dynamic_layer, IsoGrid.grid_to_unit_foot(u.pos), 9.0, 3.0, Color(0.06, 0.05, 0.09, 0.50))
+		_draw_ellipse(_dynamic_layer, _get_unit_foot(u), 9.0, 3.0, Color(0.06, 0.05, 0.09, 0.50))
 
 	for u in visible_units:
 		var draw_info := _get_unit_draw_info(u)
@@ -408,10 +466,15 @@ func _draw_world_badges() -> void:
 	var hp_labels: Array[Dictionary] = []
 	var occupied_cells: Dictionary = {}
 	for u in state.units:
-		if not u.alive or not state.is_tile_revealed(viewer_tribe_id, u.pos):
+		var held := _impact_holds.has(u.id)
+		if not (u.alive or held):
 			continue
-		occupied_cells[u.pos] = true
-		var foot := IsoGrid.grid_to_unit_foot(u.pos)
+		var upos: Vector2i = _impact_holds[u.id]["pos"] if held else u.pos
+		if not state.is_tile_revealed(viewer_tribe_id, upos):
+			continue
+		var uhp: int = int(_impact_holds[u.id]["hp"]) if held else u.hp
+		occupied_cells[upos] = true
+		var foot := IsoGrid.grid_to_unit_foot(upos)
 		if u.is_awakened:
 			var aid := u.get_active_ability_id()
 			var adef := GameData.get_ability_def(aid)
@@ -422,7 +485,7 @@ func _draw_world_badges() -> void:
 
 		var bar_w := 22.0
 		var bar_pos := Vector2(foot.x - bar_w * 0.5, foot.y + 2.0).round()
-		var hp_ratio := clampf(float(u.hp) / float(maxi(u.max_hp, 1)), 0.0, 1.0)
+		var hp_ratio := clampf(float(uhp) / float(maxi(u.max_hp, 1)), 0.0, 1.0)
 		var hp_col := UiTheme.COL_GREEN if not u.is_mob else UiTheme.COL_RED
 		if not u.is_mob and u.tribe_id != viewer_tribe_id:
 			hp_col = Color("e87a38")
@@ -445,7 +508,7 @@ func _draw_world_badges() -> void:
 			_ui_badge_layer.draw_rect(Rect2(act_pos - Vector2(1, 1), Vector2(4, 4)), UiTheme.COL_INK, true)
 			_ui_badge_layer.draw_rect(Rect2(act_pos, Vector2(2, 2)), act_col, true)
 
-		hp_labels.append({ "pos": bar_pos + Vector2(0, 10), "w": bar_w, "txt": ("★" + str(u.hp)) if u.is_veteran else str(u.hp) })
+		hp_labels.append({ "pos": bar_pos + Vector2(0, 10), "w": bar_w, "txt": ("★" + str(uhp)) if u.is_veteran else str(uhp) })
 
 	# Pass B: Compact Gothic City Banners (mini nameplate + full-width golden population pips)
 	var city_labels: Array[Dictionary] = []
@@ -503,11 +566,45 @@ func _draw_world_badges() -> void:
 			_ui_badge_layer.draw_string(_font_world, cl["pos"], cl["txt"], HORIZONTAL_ALIGNMENT_CENTER, cl["w"], cl["sz"], cl["col"])
 
 
+func _get_unit_foot(u: UnitSim) -> Vector2:
+	if _impact_holds.has(u.id):
+		return IsoGrid.grid_to_unit_foot(_impact_holds[u.id]["pos"])
+	var active_anim: Dictionary = _unit_anims.get(u.id, {})
+	if not active_anim.is_empty() and str(active_anim["kind"]) == "attack_advance":
+		var t := float(active_anim["t"])
+		var atk_dur := float(active_anim["atk_dur"])
+		var f0 := IsoGrid.grid_to_unit_foot(active_anim["from"])
+		if t < atk_dur:
+			return f0
+		var slide_dur := maxf(float(active_anim["slide_dur"]), 0.001)
+		var p := clampf((t - atk_dur) / slide_dur, 0.0, 1.0)
+		var eased := 1.0 - (1.0 - p) * (1.0 - p)
+		return f0.lerp(IsoGrid.grid_to_unit_foot(active_anim["to"]), eased)
+	return IsoGrid.grid_to_unit_foot(u.pos)
+
+
 func _get_unit_draw_info(u: UnitSim) -> Dictionary:
-	var foot := IsoGrid.grid_to_unit_foot(u.pos)
+	var foot := _get_unit_foot(u)
 	var dir_idx := clampi(u.facing_dir, 0, 3)
 	var active_anim: Dictionary = _unit_anims.get(u.id, {})
-	var is_attack := not active_anim.is_empty() and str(active_anim["kind"]) == "attack"
+	var anim_kind := str(active_anim.get("kind", ""))
+	var is_adv := anim_kind == "attack_advance"
+	var atk_prog := 0.0
+	var hop_y := 0.0
+	var is_attack := false
+	if is_adv:
+		var t := float(active_anim["t"])
+		var atk_dur := maxf(float(active_anim["atk_dur"]), 0.001)
+		if t < atk_dur:
+			is_attack = true
+			atk_prog = clampf(t / atk_dur, 0.0, 0.999)
+		else:
+			var slide_dur := maxf(float(active_anim["slide_dur"]), 0.001)
+			var sp := clampf((t - atk_dur) / slide_dur, 0.0, 1.0)
+			hop_y = -sin(sp * PI) * 5.0
+	elif anim_kind == "attack":
+		is_attack = true
+		atk_prog = clampf(float(active_anim["t"]) / maxf(float(active_anim["dur"]), 0.001), 0.0, 0.999)
 
 	if u.is_mob:
 		var matk := _get_tex("mobs/%s_attack.png" % u.unit_type)
@@ -518,8 +615,7 @@ func _get_unit_draw_info(u: UnitSim) -> Dictionary:
 			var fh := float(matk.get_height()) / 4.0
 			var dw := fw * sc
 			var dh := fh * sc
-			var prog := clampf(float(active_anim["t"]) / float(active_anim["dur"]), 0.0, 0.999)
-			var frame := int(prog * 6.0)
+			var frame := int(atk_prog * 6.0)
 			return {
 				"tex": matk,
 				"dst": Rect2(Vector2(foot.x - dw * 0.5, foot.y - dh + 3.0).round(), Vector2(dw, dh)),
@@ -533,7 +629,7 @@ func _get_unit_draw_info(u: UnitSim) -> Dictionary:
 			var lunge := _calc_lunge(active_anim, dir_idx)
 			return {
 				"tex": mstrip,
-				"dst": Rect2(Vector2(foot.x - dw * 0.5 + lunge.x, foot.y - dh + 3.0 + lunge.y).round(), Vector2(dw, dh)),
+				"dst": Rect2(Vector2(foot.x - dw * 0.5 + lunge.x, foot.y - dh + 3.0 + lunge.y + hop_y).round(), Vector2(dw, dh)),
 				"src": Rect2(float(dir_idx) * fw, 0.0, fw, fh),
 			}
 	else:
@@ -547,8 +643,7 @@ func _get_unit_draw_info(u: UnitSim) -> Dictionary:
 			var sc := TITAN_STRIP_SCALE if u.unit_type == "titan" else UNIT_SHEET_SCALE
 			var dw := fw * sc
 			var dh := fh * sc
-			var prog := clampf(float(active_anim["t"]) / float(active_anim["dur"]), 0.0, 0.999)
-			var frame := int(prog * 6.0)
+			var frame := int(atk_prog * 6.0)
 			return {
 				"tex": atk_tex,
 				"dst": Rect2(Vector2(foot.x - dw * 0.5, foot.y - dh + 3.0).round(), Vector2(dw, dh)),
@@ -563,7 +658,7 @@ func _get_unit_draw_info(u: UnitSim) -> Dictionary:
 			var lunge := _calc_lunge(active_anim, dir_idx)
 			return {
 				"tex": strip_tex,
-				"dst": Rect2(Vector2(foot.x - dw * 0.5 + lunge.x, foot.y - dh + 3.0 + lunge.y).round(), Vector2(dw, dh)),
+				"dst": Rect2(Vector2(foot.x - dw * 0.5 + lunge.x, foot.y - dh + 3.0 + lunge.y + hop_y).round(), Vector2(dw, dh)),
 				"src": Rect2(float(dir_idx) * fw, 0.0, fw, fh),
 			}
 	return {}
@@ -572,8 +667,17 @@ func _get_unit_draw_info(u: UnitSim) -> Dictionary:
 func _calc_lunge(active_anim: Dictionary, dir_idx: int) -> Vector2:
 	if active_anim.is_empty():
 		return Vector2.ZERO
+	var kind := str(active_anim["kind"])
+	if kind == "attack_advance":
+		var t := float(active_anim["t"])
+		var atk_dur := maxf(float(active_anim["atk_dur"]), 0.001)
+		if t >= atk_dur:
+			return Vector2.ZERO
+		var ap := sin(clampf(t / atk_dur, 0.0, 1.0) * PI)
+		var dir_vecs := [Vector2(-5, 2.5), Vector2(5, 2.5), Vector2(-5, -2.5), Vector2(5, -2.5)]
+		return dir_vecs[dir_idx] * ap
 	var prog := sin(clampf(float(active_anim["t"]) / float(active_anim["dur"]), 0.0, 1.0) * PI)
-	if str(active_anim["kind"]) == "attack":
+	if kind == "attack":
 		var dir_vecs := [Vector2(-5, 2.5), Vector2(5, 2.5), Vector2(-5, -2.5), Vector2(5, -2.5)]
 		return dir_vecs[dir_idx] * prog
 	return Vector2(0, -3.5 * prog)
@@ -752,19 +856,35 @@ func _draw_itb_hazard_stripes(canvas: Node2D, cell: Vector2i) -> void:
 		canvas.draw_line(poly[i], poly[(i + 1) % 4], Color(1.0, 0.22, 0.28, 0.92), 1.5)
 
 
-func _draw_territory_edges(canvas: Node2D, cell: Vector2i, city_id: int, col: Color) -> void:
-	var poly := IsoGrid.diamond_polygon(cell, 1.0)
-	var edge_col := Color(col.r, col.g, col.b, 0.72)
+func _draw_territory_wall_edges(canvas: Node2D, cell: Vector2i, city_id: int, col: Color, back_pass: bool) -> void:
+	# Depth-sorted translucent vertical energy wall rising from outer territory edges:
+	# - back_pass  = NW (-x) & NE (-y), drawn BEFORE this tile's terrain/mountains/structures
+	# - front_pass = SE (+x) & SW (+y), drawn AFTER this tile, occluded by southern tiles!
+	const WALL_H: float = 15.0
+	var poly := IsoGrid.diamond_polygon(cell, 0.5)
+	var bot_col := Color(col.r, col.g, col.b, 0.54)
+	var top_col := Color(col.r, col.g, col.b, 0.08)
+	var base_line_col := Color(col.r, col.g, col.b, 0.92)
+	var crest_col := col.lightened(0.45)
+	crest_col.a = 0.42
 	var dirs := [
-		{ "d": Vector2i(0, -1), "a": 0, "b": 1 },
-		{ "d": Vector2i(1, 0), "a": 1, "b": 2 },
-		{ "d": Vector2i(0, 1), "a": 2, "b": 3 },
-		{ "d": Vector2i(-1, 0), "a": 3, "b": 0 },
+		{ "d": Vector2i(0, -1), "a": 0, "b": 1 }, # NE (back)
+		{ "d": Vector2i(-1, 0), "a": 3, "b": 0 }, # NW (back)
+	] if back_pass else [
+		{ "d": Vector2i(1, 0), "a": 1, "b": 2 },  # SE (front)
+		{ "d": Vector2i(0, 1), "a": 2, "b": 3 },  # SW (front)
 	]
+	var up := Vector2(0.0, -WALL_H)
 	for e in dirs:
 		var nt := state.get_tile(cell + e["d"])
 		if nt == null or nt.owner_city_id != city_id:
-			canvas.draw_line(poly[e["a"]], poly[e["b"]], edge_col, 1.5)
+			var pa: Vector2 = poly[e["a"]]
+			var pb: Vector2 = poly[e["b"]]
+			var pts := PackedVector2Array([pa, pb, pb + up, pa + up])
+			var cols := PackedColorArray([bot_col, bot_col, top_col, top_col])
+			canvas.draw_polygon(pts, cols)
+			canvas.draw_line(pa, pb, base_line_col, 1.6)
+			canvas.draw_line(pa + up, pb + up, crest_col, 0.9)
 
 
 func _draw_ellipse(canvas: Node2D, center: Vector2, rx: float, ry: float, col: Color) -> void:

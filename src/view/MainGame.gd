@@ -38,6 +38,7 @@ var action_mode: String = "normal" # normal | ability
 var _log_lines: Array[String] = []
 var _banner_timer: float = 0.0
 var _right_click_start: Vector2 = Vector2.ZERO
+var _next_impact_id: int = 1
 
 
 func _ready() -> void:
@@ -54,6 +55,7 @@ func _build_scene_tree() -> void:
 	add_child(overlay_view)
 
 	vfx_layer = VfxLayer.new()
+	vfx_layer.projectile_impacted.connect(_on_projectile_impacted)
 	add_child(vfx_layer)
 
 	cam = CameraController.new()
@@ -215,6 +217,8 @@ func _build_scene_tree() -> void:
 
 func _start_match(cfg: Dictionary) -> void:
 	undo_mgr.clear()
+	vfx_layer.flush_all_impacts()
+	board_view.clear_impact_holds()
 	_log_lines.clear()
 	selected_cell = Vector2i(-1, -1)
 	selected_unit_id = -1
@@ -485,6 +489,8 @@ func _check_pending_city_level_modals() -> void:
 func _do_undo() -> void:
 	if not undo_mgr.can_undo():
 		return
+	vfx_layer.flush_all_impacts()
+	board_view.clear_impact_holds()
 	state = undo_mgr.pop_snapshot()
 	board_view.state = state
 	overlay_view.state = state
@@ -573,17 +579,104 @@ func _on_end_turn() -> void:
 	_refresh_all()
 
 
+func _on_projectile_impacted(impact_id: int) -> void:
+	board_view.release_impact(impact_id)
+	if state != null and state.victory_tribe_id >= 0:
+		victory_modal.open_for_state(state)
+
+
 func _handle_sim_events(events: Array[SimEvent]) -> void:
+	# Check if this batch is a single Archer/Mortar projectile attack so damage,
+	# HP drops, knockback, death, popups & SFX all wait until the projectile hits!
+	var proj_idx := -1
+	var proj_kind := ""
+	var proj_special := false
+	for i in range(events.size()):
+		var ev := events[i]
+		if ev.type == "VFX" and ev.from_pos != ev.to_pos:
+			var shooter := state.get_unit_by_id(ev.unit_id)
+			if ev.tag == "arrow":
+				proj_idx = i; proj_kind = "arrow"; proj_special = false; break
+			elif ev.tag == "cannonball":
+				proj_idx = i; proj_kind = "cannonball"; proj_special = false; break
+			elif shooter != null and shooter.unit_type == "archer" and ev.tag == "fire":
+				proj_idx = i; proj_kind = "arrow"; proj_special = true; break
+			elif shooter != null and shooter.unit_type == "mortar" and ev.tag == "kinetic":
+				proj_idx = i; proj_kind = "cannonball"; proj_special = true; break
+
+	if proj_idx >= 0:
+		var launch_ev := events[proj_idx]
+		var pre_events: Array[SimEvent] = []
+		var deferred: Array[SimEvent] = []
+		var dmg_by_unit: Dictionary = {}
+		var pre_pos_by_unit: Dictionary = {}
+		for i in range(events.size()):
+			var ev := events[i]
+			if ev.text != "":
+				_add_log("[%s] %s" % [ev.type, ev.text])
+			if i < proj_idx:
+				pre_events.append(ev)
+				continue
+			if i == proj_idx:
+				continue
+			deferred.append(ev)
+			if ev.type == "DAMAGE" and ev.target_id > 0:
+				dmg_by_unit[ev.target_id] = int(dmg_by_unit.get(ev.target_id, 0)) + ev.amount
+				if not pre_pos_by_unit.has(ev.target_id):
+					pre_pos_by_unit[ev.target_id] = ev.to_pos
+			elif ev.type in ["PUSH", "PULL"] and ev.target_id > 0:
+				if not pre_pos_by_unit.has(ev.target_id):
+					pre_pos_by_unit[ev.target_id] = ev.from_pos
+			elif ev.type in ["DROWN", "VOID_KILL", "UNIT_DIE"] and ev.target_id > 0:
+				if not pre_pos_by_unit.has(ev.target_id):
+					pre_pos_by_unit[ev.target_id] = ev.to_pos
+
+		if not pre_events.is_empty():
+			vfx_layer.spawn_events(pre_events, cam)
+
+		var impact_id := _next_impact_id
+		_next_impact_id += 1
+		for uid_key in pre_pos_by_unit.keys():
+			var uid := int(uid_key)
+			var tu := state.get_unit_by_id(uid)
+			if tu != null:
+				var pre_hp := mini(tu.max_hp, tu.hp + int(dmg_by_unit.get(uid, 0)))
+				board_view.hold_unit_for_impact(impact_id, uid, pre_hp, pre_pos_by_unit[uid])
+
+		if launch_ev.unit_id > 0:
+			board_view.trigger_unit_anim(launch_ev.unit_id, "attack", 0.52)
+		AudioManager.play("slash" if proj_kind == "arrow" else "bump")
+		vfx_layer.queue_impact(impact_id, deferred, cam)
+		if proj_kind == "arrow":
+			vfx_layer.spawn_arrow(launch_ev.from_pos, launch_ev.to_pos, proj_special, impact_id)
+		else:
+			vfx_layer.spawn_cannonball(launch_ev.from_pos, launch_ev.to_pos, proj_special, impact_id)
+		return
+
 	vfx_layer.spawn_events(events, cam)
+	# Detect melee kills that auto-advance so the attacker plays its attack on the
+	# original tile FIRST, then smoothly slides onto the defeated enemy's tile!
+	var advance_by_unit: Dictionary = {}
+	for ev in events:
+		if ev.type == "MOVE" and ev.tag == "advance" and ev.unit_id > 0:
+			advance_by_unit[ev.unit_id] = ev
+	var handled_advance: Dictionary = {}
 	for ev in events:
 		if ev.type == "MOVE" and ev.unit_id > 0:
-			board_view.trigger_unit_anim(ev.unit_id, "walk", 0.36)
+			if ev.tag == "advance":
+				if not handled_advance.has(ev.unit_id):
+					handled_advance[ev.unit_id] = true
+					board_view.trigger_advance_anim(ev.unit_id, ev.from_pos, ev.to_pos, 0.50, 0.28)
+			else:
+				board_view.trigger_unit_anim(ev.unit_id, "walk", 0.36)
 		elif ev.type in ["VFX", "DAMAGE", "TELEGRAPH_FIRE"] and ev.unit_id > 0:
-			board_view.trigger_unit_anim(ev.unit_id, "attack", 0.52)
-			if ev.type == "VFX" and ev.tag == "fire" and ev.from_pos != ev.to_pos:
-				var shooter := state.get_unit_by_id(ev.unit_id)
-				if shooter != null and shooter.unit_type == "archer":
-					vfx_layer.spawn_arrow(ev.from_pos, ev.to_pos, true)
+			if advance_by_unit.has(ev.unit_id):
+				if not handled_advance.has(ev.unit_id):
+					handled_advance[ev.unit_id] = true
+					var adv: SimEvent = advance_by_unit[ev.unit_id]
+					board_view.trigger_advance_anim(ev.unit_id, adv.from_pos, adv.to_pos, 0.50, 0.28)
+			else:
+				board_view.trigger_unit_anim(ev.unit_id, "attack", 0.52)
 		if ev.text != "":
 			_add_log("[%s] %s" % [ev.type, ev.text])
 	if state.victory_tribe_id >= 0:

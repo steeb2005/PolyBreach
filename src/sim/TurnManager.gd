@@ -55,10 +55,11 @@ static func move_unit(state: GameState, unit_id: int, target_pos: Vector2i, even
 		u.moved_this_turn = true
 
 	events.append(SimEvent.make("MOVE", old_pos, target_pos, dist, "move", "", u.id))
-	var newly_revealed := state.reveal_fog(u.tribe_id, u.pos, u.vision)
+	var newly_revealed := state.reveal_fog(u.tribe_id, u.pos, state.get_effective_vision(u))
 	var discovered := newly_revealed > 0
 
 	var tile := state.get_tile(target_pos)
+	u.village_entered_turn = state.turn if (tile.is_village and state.get_city_at(target_pos) == null) else -1
 	# Entry hazard: Burning tile deals 1 fire dmg
 	if tile.is_burning():
 		DisplacementResolver.apply_flat_damage(state, u, 1, -1, events, true, true, null)
@@ -114,7 +115,7 @@ static func standard_attack(state: GameState, attacker_id: int, target_pos: Vect
 	var dmg := int(res["damage"])
 	var retal := int(res["retaliation"])
 
-	var vfx_tag := "arrow" if atk_u.unit_type == "archer" else "slash"
+	var vfx_tag := "arrow" if atk_u.unit_type == "archer" else ("cannonball" if atk_u.unit_type == "mortar" else "slash")
 	events.append(SimEvent.make("VFX", atk_u.pos, target_pos, dmg, vfx_tag, "", atk_u.id, def_u.id))
 	if def_u.frozen and dmg > 0:
 		def_u.frozen = false
@@ -133,8 +134,9 @@ static func standard_attack(state: GameState, attacker_id: int, target_pos: Vect
 			if t != null and MovementResolver.can_unit_enter_tile(state, atk_u, t, state.get_tribe(atk_u.tribe_id)) and state.get_unit_at(target_pos) == null:
 				var old := atk_u.pos
 				atk_u.pos = target_pos
+				atk_u.village_entered_turn = state.turn if (t.is_village and state.get_city_at(target_pos) == null) else -1
 				events.append(SimEvent.make("MOVE", old, target_pos, 1, "advance", "", atk_u.id))
-				state.reveal_fog(atk_u.tribe_id, atk_u.pos, atk_u.vision)
+				state.reveal_fog(atk_u.tribe_id, atk_u.pos, state.get_effective_vision(atk_u))
 	elif retal > 0:
 		if atk_u.armor > 0:
 			atk_u.armor = maxi(0, atk_u.armor - 1)
@@ -156,9 +158,11 @@ static func claim_ruin_or_capture(state: GameState, unit_id: int, events: Array[
 	if tr == null or tile == null:
 		return false
 
-	# 1. Capture neutral Village or hostile City
+	# 1. Capture neutral Village (Polytopia rule: must hold until NEXT turn!) or hostile City
 	var city := state.get_city_at(u.pos)
 	if tile.is_village and city == null:
+		if u.village_entered_turn == state.turn:
+			return false
 		tile.is_village = false
 		var new_city := CitySim.new()
 		new_city.name = "Outpost %d" % state.next_city_id
