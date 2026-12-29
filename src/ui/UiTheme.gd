@@ -183,6 +183,7 @@ static func tab_box(bg: Color, top_border: Color) -> StyleBoxFlat:
 
 
 static func style_button(btn: Button, bg: Color = COL_PANEL_ALT, hover: Color = COL_STONE_HOVER, fg: Color = COL_CREAM, border: Color = COL_BRASS_DARK) -> void:
+	btn.focus_mode = Control.FOCUS_NONE
 	btn.add_theme_font_override("font", font_bold())
 	btn.add_theme_stylebox_override("normal", button_box(bg, border))
 	btn.add_theme_stylebox_override("hover", button_box(hover, COL_GOLD))

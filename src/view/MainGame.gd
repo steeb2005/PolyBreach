@@ -68,7 +68,13 @@ var undo_btn: Button
 var order_btn: Button
 var speed_btn: Button
 var end_turn_btn: Button
-var selection_panel: SelectionPanel
+var unit_dock: UnitActionDock
+var tile_card: TilePreviewCard
+var log_panel: PanelContainer
+var log_clip: Control
+var log_toggle_btn: Button
+var _log_open: bool = true
+var _log_tween: Tween = null
 var tech_modal: TechTreeModal
 var city_modal: CityLevelModal
 var victory_modal: VictoryModal
@@ -100,6 +106,7 @@ func _build_scene_tree() -> void:
 	add_child(overlay_view)
 
 	vfx_layer = VfxLayer.new()
+	vfx_layer.z_index = 5
 	vfx_layer.projectile_impacted.connect(_on_projectile_impacted)
 	add_child(vfx_layer)
 
@@ -185,44 +192,43 @@ func _build_scene_tree() -> void:
 	menu_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://src/ui/MainMenu.tscn"))
 	top_row.add_child(menu_btn)
 
-	# --- Right Context Selection Panel ---
-	selection_panel = SelectionPanel.new()
-	selection_panel.anchor_left = 1.0
-	selection_panel.anchor_right = 1.0
-	selection_panel.anchor_top = 0.0
-	selection_panel.anchor_bottom = 1.0
-	selection_panel.offset_left = -378
-	selection_panel.offset_right = -8
-	selection_panel.offset_top = 56
-	selection_panel.offset_bottom = -10
-	selection_panel.action_requested.connect(_on_panel_action)
-	root_ui.add_child(selection_panel)
+	# --- Bottom-Left Stack (Chronicle cleanly above Unit Action Dock — zero overlap!) ---
+	var bl_stack := VBoxContainer.new()
+	bl_stack.anchor_left = 0.0
+	bl_stack.anchor_right = 0.0
+	bl_stack.anchor_top = 1.0
+	bl_stack.anchor_bottom = 1.0
+	bl_stack.offset_left = 10
+	bl_stack.offset_right = 568
+	bl_stack.offset_bottom = -10
+	bl_stack.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	bl_stack.add_theme_constant_override("separation", 8)
+	bl_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root_ui.add_child(bl_stack)
 
-	# --- Left Docked Cheat / Debug Sandbox Menu [F1] ---
-	debug_menu = DebugMenu.new()
-	debug_menu.anchor_left = 0.0
-	debug_menu.anchor_right = 0.0
-	debug_menu.anchor_top = 0.0
-	debug_menu.anchor_bottom = 1.0
-	debug_menu.offset_left = 8
-	debug_menu.offset_right = 378
-	debug_menu.offset_top = 56
-	debug_menu.offset_bottom = -132
-	debug_menu.state_changed.connect(_on_debug_state_changed)
-	root_ui.add_child(debug_menu)
+	# Collapsible Gothic Chronicle Drawer (slides smoothly left/right via side chevron!)
+	var log_row := HBoxContainer.new()
+	log_row.add_theme_constant_override("separation", 0)
+	log_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	log_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bl_stack.add_child(log_row)
 
-	# --- Bottom-Left Gothic Chronicle Log ---
-	var log_panel := PanelContainer.new()
-	log_panel.anchor_left = 0.0
-	log_panel.anchor_top = 1.0
-	log_panel.anchor_bottom = 1.0
-	log_panel.offset_left = 10
-	log_panel.offset_right = 450
-	log_panel.offset_top = -126
-	log_panel.offset_bottom = -10
+	log_clip = Control.new()
+	log_clip.clip_contents = true
+	log_clip.custom_minimum_size = Vector2(360, 0)
+	log_clip.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	log_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	log_row.add_child(log_clip)
+
+	log_panel = PanelContainer.new()
+	log_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	log_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	log_panel.custom_minimum_size = Vector2(360, 0)
+	log_panel.offset_left = -360
+	log_panel.offset_right = 0
 	log_panel.add_theme_stylebox_override("panel", UiTheme.panel_box(Color(0.08, 0.06, 0.11, 0.90), UiTheme.COL_BRASS_DARK, 3, 2))
 	log_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root_ui.add_child(log_panel)
+	log_clip.add_child(log_panel)
 
 	var log_v := VBoxContainer.new()
 	log_v.add_theme_constant_override("separation", 3)
@@ -241,6 +247,57 @@ func _build_scene_tree() -> void:
 	log_lbl.add_theme_font_size_override("font_size", 11)
 	log_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	log_v.add_child(log_lbl)
+
+	# Keep clip height synced with log_panel's content height
+	log_panel.resized.connect(func() -> void:
+		if log_clip != null:
+			log_clip.custom_minimum_size.y = log_panel.size.y
+	)
+
+	log_toggle_btn = Button.new()
+	log_toggle_btn.text = "◀"
+	log_toggle_btn.tooltip_text = "Hide / show Chronicle log"
+	log_toggle_btn.custom_minimum_size = Vector2(24, 46)
+	log_toggle_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UiTheme.style_button(log_toggle_btn, Color(0.11, 0.08, 0.15, 0.92), UiTheme.COL_STONE_HOVER, UiTheme.COL_GOLD, UiTheme.COL_BRASS_DARK)
+	log_toggle_btn.pressed.connect(_toggle_chronicle)
+	log_row.add_child(log_toggle_btn)
+
+	# Bottom-Left Unit Sprite & Horizontal Actions Dock
+	unit_dock = UnitActionDock.new()
+	unit_dock.custom_minimum_size = Vector2(540, 0)
+	unit_dock.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	unit_dock.visible = false
+	unit_dock.action_requested.connect(_on_panel_action)
+	bl_stack.add_child(unit_dock)
+
+	# --- Bottom-Right Full Layered Tile Preview Card ---
+	tile_card = TilePreviewCard.new()
+	tile_card.anchor_left = 1.0
+	tile_card.anchor_right = 1.0
+	tile_card.anchor_top = 1.0
+	tile_card.anchor_bottom = 1.0
+	tile_card.offset_left = -466
+	tile_card.offset_right = -10
+	tile_card.offset_top = -164
+	tile_card.offset_bottom = -10
+	tile_card.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	tile_card.visible = false
+	tile_card.action_requested.connect(_on_panel_action)
+	root_ui.add_child(tile_card)
+
+	# --- Left Docked Cheat / Debug Sandbox Menu [F1] ---
+	debug_menu = DebugMenu.new()
+	debug_menu.anchor_left = 0.0
+	debug_menu.anchor_right = 0.0
+	debug_menu.anchor_top = 0.0
+	debug_menu.anchor_bottom = 1.0
+	debug_menu.offset_left = 8
+	debug_menu.offset_right = 378
+	debug_menu.offset_top = 56
+	debug_menu.offset_bottom = -164
+	debug_menu.state_changed.connect(_on_debug_state_changed)
+	root_ui.add_child(debug_menu)
 
 	# --- Gothic Turn / Phase Banner ---
 	banner_lbl = Label.new()
@@ -1031,7 +1088,8 @@ func _refresh_all() -> void:
 	_update_hover_preview()
 	board_view.mark_dirty()
 	overlay_view.queue_redraw()
-	selection_panel.refresh(state, selected_cell, action_mode)
+	unit_dock.refresh(state, selected_cell, action_mode)
+	tile_card.refresh(state, selected_cell)
 	if debug_menu != null:
 		debug_menu.bind_context(state, selected_cell, board_view)
 
@@ -1042,6 +1100,25 @@ func _toggle_debug_menu() -> void:
 	debug_menu.visible = not debug_menu.visible
 	if debug_menu.visible:
 		debug_menu.bind_context(state, selected_cell, board_view)
+	AudioManager.play("click")
+
+
+func _toggle_chronicle() -> void:
+	_log_open = not _log_open
+	if log_toggle_btn != null:
+		log_toggle_btn.text = "◀" if _log_open else "▶"
+	if _log_tween != null and _log_tween.is_valid():
+		_log_tween.kill()
+	var target_w := 360.0 if _log_open else 0.0
+	if _log_open and log_panel != null:
+		log_panel.visible = true
+	_log_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_log_tween.tween_property(log_clip, "custom_minimum_size:x", target_w, 0.22)
+	if not _log_open:
+		_log_tween.tween_callback(func() -> void:
+			if not _log_open and log_panel != null:
+				log_panel.visible = false
+		)
 	AudioManager.play("click")
 
 

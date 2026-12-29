@@ -140,6 +140,8 @@ static func standard_attack(state: GameState, attacker_id: int, target_pos: Vect
 				atk_u.village_entered_turn = state.turn if (t.is_village and state.get_city_at(target_pos) == null) else -1
 				events.append(SimEvent.make("MOVE", old, target_pos, 1, "advance", "", atk_u.id))
 				state.reveal_fog(atk_u.tribe_id, atk_u.pos, state.get_effective_vision(atk_u))
+				if t.dropped_relic != "" and (t.ruin == "" or t.ruin_claimed):
+					_pickup_relic(state, atk_u, t, events)
 	elif retal > 0:
 		if atk_u.armor > 0:
 			atk_u.armor = maxi(0, atk_u.armor - 1)

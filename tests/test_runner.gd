@@ -174,6 +174,17 @@ func _test_economy_tech_and_relic_drop() -> void:
 	DisplacementResolver.kill_unit(s, hero, 1, ev, false, null)
 	assert_eq(s.get_tile(Vector2i(3, 4)).dropped_relic, "frost_sigil", "Dead Awakened unit drops Relic on tile")
 
+	# Melee kill auto-advance picks up the dropped Relic immediately
+	var killer := s.add_unit(UnitSim.create_playable(0, 0, "swordsman", Vector2i(5, 5)))
+	var victim := s.add_unit(UnitSim.create_playable(0, 1, "scout", Vector2i(6, 5)))
+	victim.hp = 1
+	victim.is_awakened = true
+	victim.relic_id = "ember_torch"
+	assert_true(TurnManager.standard_attack(s, killer.id, victim.pos, ev), "Swordsman kills enemy carrying Relic")
+	assert_eq(killer.pos, Vector2i(6, 5), "Swordsman auto-advanced onto defeated enemy tile")
+	assert_true(killer.is_awakened and killer.relic_id == "ember_torch", "Swordsman immediately picked up dropped Relic on kill-advance")
+	assert_eq(s.get_tile(Vector2i(6, 5)).dropped_relic, "", "Tile no longer holds the picked-up Relic")
+
 
 func _test_turn6_worked_scenario() -> void:
 	var s := ScenarioFactory.create_turn6_showcase()

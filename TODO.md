@@ -65,7 +65,7 @@ Tracked overhaul list for visuals, UI, and enemy telegraph mechanics.
 - [ ] Make different tribes with different sprites.
 - [ ] Make attack animations for mobs, and add more mobs that suit each biome.
 - [ ] Increase distance between islands to make use of the ships.
-- [ ] Overhaul the UI layout:
+- [x] Overhaul the UI layout (`UnitActionDock` + `TilePreviewCard` + top bar; full-height right sidebar removed):
   - **Bottom-left:** character sprite with a horizontal row of its available actions (attacks, abilities, recover) right next to it.
   - **Bottom-right:** full preview of the clicked tile (including structures, resources, and description).
   - **Top bar:** keep the remaining HUD info and controls.
@@ -77,10 +77,12 @@ Tracked overhaul list for visuals, UI, and enemy telegraph mechanics.
 - [x] **Watercraft sprites:** Extracted 4-direction strips for `raft`, `scout_ship`, `rammer_ship`, and `bomber_ship` and wired tech-tiered ship rendering on water tiles in `BoardView.gd`.
 - [x] **Lumber Hut & Sunken Barracks:** Replaced `lumber_hut.png` with compact `78×65` cabin; replaced `abandoned_foundry.png` with **Sunken Barracks** (`104×80`) and updated display name in `data/ruins.json`.
 - [x] **Auto-capture & burning city siege sheets:** Neutral villages and enemy cities auto-capture at the start of the surviving unit's next turn; added 7 animated 4-frame burning city sheets (`6 Hz`) as the siege indicator.
+- [x] **Mob `6×4` attack animations & scale audit:** Added `cinder_dragon`, `chain_wraith`, `goblin_sapper`, and `dire_boar` attack sheets (only `stone_troll` remaining); rescaled `chain_wraith`, `cinder_dragon`, and aligned `flame_imp` attack sheets to match idle sizes & baselines.
+- [x] **Combat readability & bug fixes:** Added collapsible Chronicle chevron drawer, fixed HP Z-order above selection outlines, curved brown dirt roads, flat red isometric attack chevrons, removed floating `!` hazard triangle, added yellow push/pull arrows on selected mobs, fixed `Space` vs Turn Speed focus bug, and fixed Relic pickup on melee kill-advance.
 
 ---
 
 ## Verification After Major Changes
 - Run Godot import pass: `--headless --path . --import`
-- Run simulation tests: `--headless --path . -s "res://tests/test_runner.gd"` (target: 76/76 passing)
+- Run simulation tests: `--headless --path . -s "res://tests/test_runner.gd"` (target: 81/81 passing)
 - Run scene smoke test: `--headless --path . "res://tests/TestScenes.tscn"` (target: 0 failures)

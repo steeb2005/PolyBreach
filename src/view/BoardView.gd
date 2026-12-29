@@ -88,6 +88,7 @@ func _ready() -> void:
 	add_child(_dynamic_layer)
 
 	_ui_badge_layer = Node2D.new()
+	_ui_badge_layer.z_index = 2
 	_ui_badge_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_ui_badge_layer.draw.connect(_draw_world_badges)
 	add_child(_ui_badge_layer)
@@ -621,7 +622,7 @@ func _draw_world_badges() -> void:
 		var txt_w := _font_world.get_string_size(title_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 7).x if _font_world != null else 38.0
 		var bw := clampf(ceilf(txt_w) + 12.0, 38.0, 56.0)
 		var bh := 13.0
-		var y_off := 14.0 if occupied_cells.has(city.pos) else 8.0
+		var y_off := 20.0 if occupied_cells.has(city.pos) else 8.0
 		var pos := Vector2(dc.x - bw * 0.5, dc.y + y_off).round()
 		var border_col := UiTheme.COL_GOLD if has_pending else UiTheme.COL_BRASS
 
@@ -927,7 +928,6 @@ func _is_road_connectable(cell: Vector2i, city_by_pos: Dictionary) -> bool:
 
 func _draw_auto_road(canvas: Node2D, cell: Vector2i, city_by_pos: Dictionary) -> void:
 	var c := IsoGrid.grid_to_diamond_center(cell)
-	# Orthogonal grid neighbors -> exact shared isometric edge midpoints + parallel edge perp vectors
 	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
 	var mids: Array[Vector2] = [
 		Vector2(18.0, 9.0),   # SE (+x)
@@ -935,84 +935,104 @@ func _draw_auto_road(canvas: Node2D, cell: Vector2i, city_by_pos: Dictionary) ->
 		Vector2(-18.0, -9.0), # NW (-x)
 		Vector2(18.0, -9.0),  # NE (-y)
 	]
-	var perps: Array[Vector2] = [
-		Vector2(4.2, -2.1),
-		Vector2(4.2, 2.1),
-		Vector2(4.2, -2.1),
-		Vector2(4.2, 2.1),
-	]
 	var connected: Array[int] = []
 	for i in range(4):
 		if _is_road_connectable(cell + dirs[i], city_by_pos):
 			connected.append(i)
 
-	var col_ink := Color("241c22")
-	var col_curb := Color("7d6245")
-	var col_fill := Color("bfa47b")
-	var col_stone := Color("dfd0b4")
+	# Rich warm brown packed-earth dirt road palette matching the tile cliff soil
+	var col_shadow := Color("3b2416", 0.72)
+	var col_edge := Color("6e4526")
+	var col_fill := Color("9e6b3d")
+	var col_worn := Color("b88552")
+	var col_dark_speck := Color("5e3a20")
+	var col_light_speck := Color("cca06e")
 
-	var is_straight_x := connected.size() == 2 and connected[0] == 0 and connected[1] == 2
-	var is_straight_y := connected.size() == 2 and connected[0] == 1 and connected[1] == 3
+	# Helper: build a smooth quadratic Bezier ribbon (2:1 isometric aspect-adjusted width!)
+	var sample_curve := func(p0: Vector2, p1: Vector2, p2: Vector2, steps: int = 8) -> Array[Vector2]:
+		var pts: Array[Vector2] = []
+		for s in range(steps + 1):
+			var t := float(s) / float(steps)
+			var omt := 1.0 - t
+			pts.append(omt * omt * p0 + 2.0 * omt * t * p1 + t * t * p2)
+		return pts
 
-	# Exact isometric diamond matching the intersection of two orthogonal roads
-	var make_hub := func(scale: float) -> PackedVector2Array:
-		var hw := 8.4 * scale
-		var hh := 4.2 * scale
-		return PackedVector2Array([
-			c + Vector2(0, -hh),
-			c + Vector2(hw, 0),
-			c + Vector2(0, hh),
-			c + Vector2(-hw, 0),
-		])
+	var draw_ribbon := func(pts: Array[Vector2], half_w: float, col: Color) -> void:
+		var left: Array[Vector2] = []
+		var right: Array[Vector2] = []
+		var n := pts.size()
+		for i in range(n):
+			var tan_v: Vector2
+			if i == 0:
+				tan_v = pts[1] - pts[0]
+			elif i == n - 1:
+				tan_v = pts[n - 1] - pts[n - 2]
+			else:
+				tan_v = pts[i + 1] - pts[i - 1]
+			if tan_v.length_squared() < 0.0001:
+				tan_v = Vector2(1, 0)
+			# Un-squash 2:1 iso Y for consistent road thickness around curves
+			var iso_n := Vector2(-tan_v.y * 2.0, tan_v.x * 0.5).normalized()
+			var offset := Vector2(iso_n.x * half_w, iso_n.y * half_w * 0.55)
+			left.append(pts[i] + offset)
+			right.append(pts[i] - offset)
+		var poly := PackedVector2Array()
+		for pt in left:
+			poly.append(pt)
+		for i in range(n - 1, -1, -1):
+			poly.append(right[i])
+		canvas.draw_colored_polygon(poly, col)
 
-	var make_arm := func(idx: int, scale: float) -> PackedVector2Array:
-		var p := perps[idx] * scale
-		var e := c + mids[idx]
-		return PackedVector2Array([c - p, e - p, e + p, c + p])
-
-	var make_straight := func(a: int, b: int, scale: float) -> PackedVector2Array:
-		var p := perps[a] * scale
+	# Collect smooth Bezier paths covering straight spans, rounded corners, and flaring fork splits
+	var paths: Array = []
+	if connected.size() == 0:
+		pass
+	elif connected.size() == 1:
+		var e := c + mids[connected[0]]
+		paths.append(sample_curve.call(c, (c + e) * 0.5, e, 4))
+	elif connected.size() == 2:
+		var a := connected[0]
+		var b := connected[1]
 		var ea := c + mids[a]
 		var eb := c + mids[b]
-		return PackedVector2Array([ea - p, eb - p, eb + p, ea + p])
-
-	# Pass 1: dark ink border (side edges only on straight segments -> seamless joins!)
-	if is_straight_x:
-		canvas.draw_colored_polygon(make_straight.call(0, 2, 1.32), col_ink)
-	elif is_straight_y:
-		canvas.draw_colored_polygon(make_straight.call(1, 3, 1.32), col_ink)
+		# Control point pulls gently toward center -> sweeping organic curve on corners & crisp join on straights
+		paths.append(sample_curve.call(ea, c, eb, 10))
 	else:
-		canvas.draw_colored_polygon(make_hub.call(1.32), col_ink)
-		for i in connected:
-			canvas.draw_colored_polygon(make_arm.call(i, 1.32), col_ink)
+		# 3-way T-junction or 4-way crossroad: curved Bezier ribbon between every connected pair
+		# creates natural wide flared dirt forks instead of boxy rectangles!
+		for i in range(connected.size()):
+			for j in range(i + 1, connected.size()):
+				var ea := c + mids[connected[i]]
+				var eb := c + mids[connected[j]]
+				paths.append(sample_curve.call(ea, c, eb, 8))
 
-	# Pass 2: packed dirt curb
-	if is_straight_x:
-		canvas.draw_colored_polygon(make_straight.call(0, 2, 1.0), col_curb)
-	elif is_straight_y:
-		canvas.draw_colored_polygon(make_straight.call(1, 3, 1.0), col_curb)
-	else:
-		canvas.draw_colored_polygon(make_hub.call(1.0), col_curb)
-		for i in connected:
-			canvas.draw_colored_polygon(make_arm.call(i, 1.0), col_curb)
+	# Draw 4 layered passes across all paths (seamless joins with zero internal border lines!)
+	var layers := [
+		{ "w": 5.8, "col": col_shadow, "hub": 7.6 },
+		{ "w": 4.9, "col": col_edge,   "hub": 6.4 },
+		{ "w": 3.7, "col": col_fill,   "hub": 5.0 },
+		{ "w": 1.9, "col": col_worn,   "hub": 3.0 },
+	]
+	for lay in layers:
+		var lw: float = lay["w"]
+		var lcol: Color = lay["col"]
+		var hrad: float = lay["hub"]
+		if connected.size() != 2:
+			_draw_ellipse(canvas, c, hrad * 1.45, hrad * 0.72, lcol)
+		for pts in paths:
+			draw_ribbon.call(pts, lw, lcol)
 
-	# Pass 3: cobblestone surface
-	if is_straight_x:
-		canvas.draw_colored_polygon(make_straight.call(0, 2, 0.72), col_fill)
-	elif is_straight_y:
-		canvas.draw_colored_polygon(make_straight.call(1, 3, 0.72), col_fill)
-	else:
-		canvas.draw_colored_polygon(make_hub.call(0.72), col_fill)
-		for i in connected:
-			canvas.draw_colored_polygon(make_arm.call(i, 0.72), col_fill)
-
-	# Pass 4: subtle pixel-crisp stepping stone highlights
-	for i in connected:
-		var m := mids[i]
-		for t: float in [0.32, 0.70]:
-			var pt := (c + m * t).round()
-			canvas.draw_rect(Rect2(pt - Vector2(1.5, 1.0), Vector2(3.0, 2.0)), col_stone)
-	canvas.draw_rect(Rect2(c.round() - Vector2(1.5, 1.0), Vector2(3.0, 2.0)), col_stone)
+	# Subtle deterministic dirt clods & pebbles (organic hand-crafted soil texture!)
+	var seed_h: int = absi(cell.x * 73 + cell.y * 41)
+	for i in range(connected.size()):
+		var m := mids[connected[i]]
+		var p1 := (c + m * 0.34 + Vector2(((seed_h + i * 3) % 5) - 2, ((seed_h + i) % 3) - 1)).round()
+		var p2 := (c + m * 0.72 + Vector2(((seed_h + i * 7) % 5) - 2, ((seed_h + i * 2) % 3) - 1)).round()
+		canvas.draw_rect(Rect2(p1, Vector2(1.5, 1.0)), col_dark_speck)
+		canvas.draw_rect(Rect2(p2, Vector2(1.5, 1.0)), col_light_speck)
+	if connected.size() != 2:
+		canvas.draw_rect(Rect2(c.round() + Vector2(-2.0, -0.5), Vector2(1.5, 1.0)), col_dark_speck)
+		canvas.draw_rect(Rect2(c.round() + Vector2(1.5, 0.5), Vector2(1.5, 1.0)), col_light_speck)
 
 
 func _draw_itb_hazard_stripes(canvas: Node2D, cell: Vector2i) -> void:

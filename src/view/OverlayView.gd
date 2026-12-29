@@ -25,6 +25,8 @@ var _burn_icon_tex: Texture2D = null
 var _burn_icon_loaded: bool = false
 var _push_arrow_tex: Texture2D = null
 var _push_arrow_loaded: bool = false
+var _attack_arrow_tex: Texture2D = null
+var _attack_arrow_loaded: bool = false
 
 
 func _ready() -> void:
@@ -57,6 +59,15 @@ func _get_push_arrow_tex() -> Texture2D:
 		if ResourceLoader.exists(p):
 			_push_arrow_tex = load(p) as Texture2D
 	return _push_arrow_tex
+
+
+func _get_attack_arrow_tex() -> Texture2D:
+	if not _attack_arrow_loaded:
+		_attack_arrow_loaded = true
+		var p := "res://assets/sprites/vfx/attack_arrow_4dir.png"
+		if ResourceLoader.exists(p):
+			_attack_arrow_tex = load(p) as Texture2D
+	return _attack_arrow_tex
 
 
 func _draw_push_arrow(center: Vector2, grid_dir: Vector2i) -> void:
@@ -225,7 +236,8 @@ func _draw_enemy_telegraphs(pulse: float) -> void:
 			# Crisp ITB-style directional chevron pointing from attacker into target tile
 			var dist := absi(tp.x - u.pos.x) + absi(tp.y - u.pos.y)
 			if dist == 1 and tg.kind != "lobbed_offset":
-				_draw_edge_chevron(origin_c, target_c, col)
+				var mod_a := Color(0.65, 0.62, 0.70, 0.38) if (is_cancelled or has_preview_change) else Color(1.0, 1.0, 1.0, 0.75)
+				_draw_edge_chevron(origin_c, target_c, tp - u.pos, mod_a)
 			elif tg.kind == "lobbed_offset":
 				_draw_curved_arc(origin_c + Vector2(0, -14), target_c, col, 2.0)
 			else:
@@ -234,17 +246,13 @@ func _draw_enemy_telegraphs(pulse: float) -> void:
 			if show_attack_order:
 				continue
 
-			# Only show damage numbers when this monster is actually clicked/selected!
+			# Only show damage numbers & push/pull yellow seam arrows when this monster is selected!
 			var show_dmg := (u.pos == selected_cell)
 			if not is_cancelled and not has_preview_change:
-				var victim_u := state.get_unit_at(tp)
-				var tile_t := state.get_tile(tp)
-				var has_struct := tile_t != null and (tile_t.building != "" or state.get_city_at(tp) != null)
-				var is_danger := (victim_u != null and victim_u.alive and not victim_u.is_mob) or has_struct
+				if show_dmg:
+					_draw_mob_push_pull_arrows(u, tg, tp)
 				var is_fire_tg := tg.kind in ["directional_ignite", "directional_line"]
 				var has_dmg := show_dmg and tg.damage > 0
-				if is_danger:
-					_draw_itb_warning_triangle(target_c + Vector2(0, -26 - 1.5 * pulse))
 				if is_fire_tg and has_dmg:
 					_draw_burn_icon(target_c + Vector2(-9.0, 0.0), 18.0)
 					_draw_gothic_damage_number(target_c + Vector2(8.0, 0.0), tg.damage, false)
@@ -261,18 +269,65 @@ func _draw_enemy_telegraphs(pulse: float) -> void:
 				var new_o := IsoGrid.grid_to_diamond_center(ch["new_origin"])
 				for ntp in ch["new_cells"]:
 					var nc := IsoGrid.grid_to_diamond_center(ntp)
-					_draw_edge_chevron(new_o, nc, Color(1.0, 0.25, 0.30, 0.78))
+					_draw_edge_chevron(new_o, nc, ntp - ch["new_origin"], Color(1.0, 1.0, 1.0, 0.68))
 
 
-func _draw_edge_chevron(from_c: Vector2, to_c: Vector2, col: Color) -> void:
+func _draw_mob_push_pull_arrows(mob: UnitSim, tg: TelegraphIntent, tp: Vector2i) -> void:
+	match tg.kind:
+		"directional_melee":
+			# Dire Boar: pushes target tile straight back along tg.direction
+			if tg.push > 0 and tg.direction != Vector2i.ZERO:
+				var seam := (IsoGrid.grid_to_diamond_center(tp) + IsoGrid.grid_to_diamond_center(tp + tg.direction)) * 0.5
+				_draw_push_arrow(seam, tg.direction)
+		"lobbed_offset":
+			# Goblin Sapper: pushes all 4 orthogonal neighbors outward away from impact tile
+			for od: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var np: Vector2i = tp + od
+				if state.in_bounds(np):
+					var seam := (IsoGrid.grid_to_diamond_center(np) + IsoGrid.grid_to_diamond_center(np + od)) * 0.5
+					_draw_push_arrow(seam, od)
+		"radial_slam":
+			# Stone Troll: pushes each adjacent target tile outward away from the Troll
+			if tg.push > 0:
+				var dir := tp - mob.pos
+				if dir != Vector2i.ZERO:
+					var seam := (IsoGrid.grid_to_diamond_center(tp) + IsoGrid.grid_to_diamond_center(tp + dir)) * 0.5
+					_draw_push_arrow(seam, dir)
+		"pull_beam":
+			# Chain Wraith: pulls hit target back along -tg.direction toward the Wraith
+			if tg.pull > 0 and tg.direction != Vector2i.ZERO:
+				var pull_dir := -tg.direction
+				var dest := tp + pull_dir
+				if dest != mob.pos:
+					var seam := (IsoGrid.grid_to_diamond_center(tp) + IsoGrid.grid_to_diamond_center(dest)) * 0.5
+					_draw_push_arrow(seam, pull_dir)
+
+
+func _draw_edge_chevron(from_c: Vector2, to_c: Vector2, grid_dir: Vector2i, mod: Color = Color.WHITE) -> void:
+	var tex := _get_attack_arrow_tex()
+	var mid := (from_c + to_c) * 0.5
+	if tex != null:
+		# 0=SE(+x), 1=SW(+y), 2=NW(-x), 3=NE(-y) — exact 36x24 flat 2:1 isometric red chevrons!
+		var dir_idx := 0
+		if absi(grid_dir.x) >= absi(grid_dir.y):
+			dir_idx = 0 if grid_dir.x >= 0 else 2
+		else:
+			dir_idx = 1 if grid_dir.y >= 0 else 3
+		var fw := float(tex.get_width()) / 4.0
+		var fh := float(tex.get_height())
+		var sc := 0.72
+		var dw := fw * sc
+		var dh := fh * sc
+		var pos := (mid - Vector2(dw * 0.5, dh * 0.5)).round()
+		draw_texture_rect_region(tex, Rect2(pos, Vector2(dw, dh)), Rect2(float(dir_idx) * fw, 0.0, fw, fh), mod)
+		return
 	var vec := (to_c - from_c).normalized()
 	var perp := Vector2(-vec.y, vec.x)
-	var mid := (from_c + to_c) * 0.5 + vec * 3.0
 	var tip := mid + vec * 5.0
 	var b1 := mid - vec * 4.5 + perp * 6.5
 	var b2 := mid - vec * 4.5 - perp * 6.5
 	var tri := PackedVector2Array([tip, b1, b2])
-	draw_colored_polygon(tri, col)
+	draw_colored_polygon(tri, mod)
 	_draw_poly_outline(tri, UiTheme.COL_INK, 1.5)
 
 
