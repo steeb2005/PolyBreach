@@ -13,7 +13,7 @@
     },
     "farm": {
       "id": "farm", "name": "Farm", "cost": 5, "tech": "farming",
-      "terrains": ["field"], "requires_resource": "crop", "pop": 2, "fireproof": false, "solid_bumper": false,
+      "terrains": ["field", "desert"], "requires_resource": "crop", "pop": 2, "fireproof": false, "solid_bumper": false,
       "upgrades_to": "windmill", "desc": "+2 Pop on Crop tile."
     },
     "windmill": {
@@ -24,7 +24,7 @@
     },
     "mine": {
       "id": "mine", "name": "Mine", "cost": 5, "tech": "mining",
-      "terrains": ["mountain"], "requires_resource": "ore", "pop": 2, "fireproof": true, "solid_bumper": false,
+      "terrains": ["mountain", "desert_mountain"], "requires_resource": "ore", "pop": 2, "fireproof": true, "solid_bumper": false,
       "upgrades_to": "forge", "desc": "+2 Pop on Ore Mountain."
     },
     "forge": {

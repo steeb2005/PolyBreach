@@ -430,10 +430,10 @@ func _build_tile_section(state: GameState, tile: TileDataSim, tr: TribeSim) -> v
 		var bid_s := str(bid)
 		if EconomySystem.can_build(state, tr.id, tile.pos, bid_s, false):
 			build_ids.append(bid_s)
-	# Prioritize resource-matching structures (e.g., Farm on Crop, Mine on Ore) first
+	# Prioritize resource-matching structures (e.g., Farm on Crop/Spice, Mine on Ore) first
 	build_ids.sort_custom(func(a: String, b: String) -> bool:
-		var ra := 1 if str(GameData.get_building_def(a).get("requires_resource", "")) != "" else 0
-		var rb := 1 if str(GameData.get_building_def(b).get("requires_resource", "")) != "" else 0
+		var ra := 1 if EconomySystem.building_has_resource_req(GameData.get_building_def(a)) else 0
+		var rb := 1 if EconomySystem.building_has_resource_req(GameData.get_building_def(b)) else 0
 		if ra != rb:
 			return ra > rb
 		return a < b

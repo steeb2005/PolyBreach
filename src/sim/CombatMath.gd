@@ -23,10 +23,10 @@ static func get_terrain_defense_bonus(state: GameState, defender: UnitSim) -> fl
 	if tile.terrain == "burning_forest" or tile.terrain == "ash":
 		return 1.0
 
-	if tile.terrain == "forest":
+	if tile.terrain in ["forest", "desert_forest"]:
 		if defender.is_mob or (tr != null and (tr.has_tech("hunting") or tr.has_tech("archery"))):
 			return 1.5
-	elif tile.terrain == "mountain":
+	elif tile.terrain in ["mountain", "desert_mountain"]:
 		if defender.is_mob or (tr != null and tr.has_tech("climbing")):
 			return 1.5
 	elif tile.terrain == "water":

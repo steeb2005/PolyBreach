@@ -41,9 +41,9 @@ static func get_reachable_tiles(state: GameState, unit: UnitSim) -> Array[Vector
 static func can_unit_enter_tile(state: GameState, unit: UnitSim, tile: TileDataSim, tr: TribeSim) -> bool:
 	if tile == null:
 		return false
-	if tile.terrain == "void":
+	if tile.terrain in ["void", "desert_void"]:
 		return unit.has_keyword("flying")
-	if tile.terrain == "mountain":
+	if tile.terrain in ["mountain", "desert_mountain"]:
 		return unit.is_mob or (tr != null and tr.has_tech("climbing"))
 	if tile.terrain == "water" and not tile.has_causeway:
 		return unit.has_keyword("flying") or (tr != null and (tr.has_tech("sailing") or tr.has_tech("fishing") and tile.building in ["port", "war_harbor"]))
@@ -53,11 +53,11 @@ static func can_unit_enter_tile(state: GameState, unit: UnitSim, tile: TileDataS
 static func _tile_move_cost(unit: UnitSim, tile: TileDataSim, tr: TribeSim, max_mp: float) -> float:
 	if tile.has_road or tile.has_causeway:
 		return 0.5
-	if tile.terrain == "forest":
+	if tile.terrain in ["forest", "desert_forest"]:
 		if unit.is_veteran and unit.veteran_trait == "fleet":
 			return 1.0
-		return maxf(1.0, max_mp) # Stops movement in Forest unless Fleet
-	if tile.terrain == "mountain":
+		return maxf(1.0, max_mp) # Stops movement in Forest/Oasis unless Fleet
+	if tile.terrain in ["mountain", "desert_mountain", "desert_quicksand"]:
 		return maxf(1.0, max_mp)
 	if tile.building == "firebreak_trench" and tile.building_owner != unit.tribe_id:
 		return maxf(1.0, max_mp)
@@ -79,7 +79,7 @@ static func get_standard_attack_range_tiles(state: GameState, unit: UnitSim) -> 
 	var rng := unit.attack_range
 	if unit.is_veteran and unit.veteran_trait == "keen_eye":
 		var t := state.get_tile(unit.pos)
-		if t != null and t.terrain == "mountain":
+		if t != null and t.terrain in ["mountain", "desert_mountain"]:
 			rng += 1
 	for y in range(state.height):
 		for x in range(state.width):
@@ -97,7 +97,7 @@ static func get_standard_attack_targets(state: GameState, unit: UnitSim) -> Arra
 	var rng := unit.attack_range
 	if unit.is_veteran and unit.veteran_trait == "keen_eye":
 		var t := state.get_tile(unit.pos)
-		if t != null and t.terrain == "mountain":
+		if t != null and t.terrain in ["mountain", "desert_mountain"]:
 			rng += 1
 	for other in state.units:
 		if not other.alive or other.tribe_id == unit.tribe_id:

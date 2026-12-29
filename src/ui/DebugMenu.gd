@@ -266,7 +266,7 @@ func _build_map_tab() -> void:
 
 	_lbl(box, "TERRAIN & HAZARDS", UiTheme.COL_CYAN)
 	_terrain_opt = OptionButton.new()
-	for t in ["field", "forest", "burning_forest", "ash", "mountain", "desert", "beach", "water", "ice", "cracked_ice", "void"]:
+	for t in ["field", "forest", "burning_forest", "ash", "mountain", "desert", "desert_forest", "desert_mountain", "desert_quicksand", "desert_void", "desert_beach", "beach", "water", "ice", "cracked_ice", "void"]:
 		_terrain_opt.add_item(t.replace("_", " ").capitalize())
 		_terrain_opt.set_item_metadata(_terrain_opt.item_count - 1, t)
 	box.add_child(_terrain_opt)

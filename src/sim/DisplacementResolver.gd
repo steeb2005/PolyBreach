@@ -201,9 +201,11 @@ static func push_unit(state: GameState, target: UnitSim, dir: Vector2i, dist: in
 		if next_tile.terrain == "water" and not next_tile.has_causeway:
 			_handle_water_entry(state, target, source_tribe, events, source_unit)
 			break
-		elif next_tile.terrain == "void":
+		elif next_tile.terrain in ["void", "desert_void"]:
 			_handle_void_entry(state, target, source_tribe, events, source_unit)
 			break
+		elif next_tile.terrain == "desert_quicksand" and not target.has_keyword("flying"):
+			apply_flat_damage(state, target, 1, source_tribe, events, false, true, source_unit)
 		elif next_tile.is_burning():
 			apply_flat_damage(state, target, 1, source_tribe, events, true, true, source_unit)
 

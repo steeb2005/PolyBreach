@@ -44,6 +44,21 @@ func clone() -> TileDataSim:
 	return t
 
 
+func is_desert_terrain() -> bool:
+	return terrain in ["desert", "desert_forest", "desert_mountain", "desert_beach", "desert_quicksand", "desert_void"]
+
+
+func get_resource_sprite_key() -> String:
+	if resource == "":
+		return ""
+	if is_desert_terrain():
+		match resource:
+			"fruit": return "date_palm"
+			"crop": return "spice"
+			"animal": return "camel"
+	return resource
+
+
 func is_burning() -> bool:
 	return terrain == "burning_forest" or burn_turns > 0
 

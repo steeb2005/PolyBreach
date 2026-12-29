@@ -350,7 +350,7 @@ func _draw_static_board() -> void:
 				_burning_city_entries.append({ "origin": origin, "sheet": burning_sheet })
 			else:
 				if tile.resource != "" and tile.building == "" and city == null:
-					var res_tex := _get_tex("tiles/resource_%s.png" % tile.resource)
+					var res_tex := _get_tex("tiles/resource_%s.png" % tile.get_resource_sprite_key())
 					if res_tex != null:
 						_static_layer.draw_texture_rect(res_tex, Rect2(origin, tile_sz), false)
 
@@ -850,10 +850,26 @@ func _get_terrain_tex(tile: TileDataSim, fire_frame: int, water_frame: int) -> T
 		"forest": return _get_tex("tiles/forest_%d.png" % (tile.variant % 3))
 		"burning_forest": return _get_tex("tiles/burning_forest_%d.png" % fire_frame)
 		"mountain": return _get_tex("tiles/mountain_%d.png" % (tile.variant % 2))
-		"desert": return _get_tex("tiles/desert_%d.png" % (tile.variant % 2))
+		"desert": return _get_tex("tiles/desert_%d.png" % _get_desert_variant(tile))
+		"desert_forest": return _get_tex("tiles/desert_forest_%d.png" % (tile.variant % 2))
+		"desert_mountain": return _get_tex("tiles/desert_mountain_%d.png" % (tile.variant % 2))
+		"desert_quicksand": return _get_tex("tiles/desert_quicksand_0.png")
+		"desert_void": return _get_tex("tiles/desert_void_0.png")
+		"desert_beach": return _get_tex("tiles/desert_beach_%d.png" % _get_beach_dir_variant(tile))
 		"water": return _get_tex("tiles/water_%d.png" % water_frame)
 		"beach": return _get_tex("tiles/beach_%d.png" % _get_beach_dir_variant(tile))
 		_: return _get_tex("tiles/%s_0.png" % tile.terrain)
+
+
+func _get_desert_variant(tile: TileDataSim) -> int:
+	# Calm smooth dunes most common; skull/ribcage rare (~12%) so desert reads naturally
+	var h: int = (tile.pos.x * 29 + tile.pos.y * 43 + tile.pos.x * tile.pos.y * 11) % 100
+	if h < 0:
+		h += 100
+	if h < 42: return 3 # calm smooth salt-flat sand
+	if h < 68: return 0 # rippled sand + cactus
+	if h < 88: return 1 # rippled sand + rocks
+	return 2            # rare sun-bleached skull & ribcage
 
 
 func _get_field_variant(tile: TileDataSim) -> int:

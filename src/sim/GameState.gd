@@ -161,7 +161,7 @@ func get_effective_vision(u: UnitSim) -> int:
 	if u == null:
 		return 1
 	var t := get_tile(u.pos)
-	if t != null and t.terrain == "mountain":
+	if t != null and t.terrain in ["mountain", "desert_mountain"]:
 		return maxi(u.vision + 1, 2)
 	return u.vision
 

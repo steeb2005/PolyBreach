@@ -15,6 +15,7 @@ func _init() -> void:
 	_test_turn6_worked_scenario()
 	_test_move_before_attack()
 	_test_auto_capture_on_next_turn()
+	_test_desert_resources()
 	_test_map_gen_and_ai_soak()
 	print("=================================================")
 	print("Results: %d passed, %d failed" % [passed, failed])
@@ -317,16 +318,89 @@ func _test_auto_capture_on_next_turn() -> void:
 	assert_eq(ec2.owner_tribe_id, 1, "Dead unit does not capture enemy city")
 
 
+func _test_desert_resources() -> void:
+	var s := _make_basic_state()
+	var ev: Array[SimEvent] = []
+	var tr := s.get_tribe(0)
+	tr.stars = 30
+	tr.techs.assign(["organization", "hunting", "farming", "mining"])
+	var city := CitySim.new()
+	city.name = "Oasis"
+	city.owner_tribe_id = 0
+	city.pos = Vector2i(3, 3)
+	city.level = 1
+	city.is_capital = true
+	s.add_city(city)
+
+	# 1. Unified resource IDs map to desert sprites on desert tiles
+	var td := s.get_tile(Vector2i(3, 2))
+	td.terrain = "desert"
+	td.resource = "fruit"
+	assert_eq(td.get_resource_sprite_key(), "date_palm", "Desert fruit uses date_palm sprite")
+	assert_true(EconomySystem.can_harvest(s, 0, td.pos), "Can harvest desert fruit with Organization")
+	assert_true(EconomySystem.harvest_resource(s, 0, td.pos, ev), "Harvested desert fruit")
+	assert_eq(td.resource, "", "desert fruit cleared after harvest")
+
+	# 2. Unified animal ID maps to camel sprite on desert tiles
+	var tc := s.get_tile(Vector2i(4, 3))
+	tc.terrain = "desert"
+	tc.resource = "animal"
+	assert_eq(tc.get_resource_sprite_key(), "camel", "Desert animal uses camel sprite")
+	assert_true(EconomySystem.can_harvest(s, 0, tc.pos), "Can harvest desert animal with Hunting")
+	assert_true(EconomySystem.harvest_resource(s, 0, tc.pos, ev), "Harvested desert animal")
+	assert_eq(tc.resource, "", "desert animal cleared after harvest")
+
+	# 3. Unified crop ID maps to spice sprite on desert tiles & enables Farm (blocks firebreak trench)
+	var ts := s.get_tile(Vector2i(2, 3))
+	ts.terrain = "desert"
+	ts.resource = "crop"
+	assert_eq(ts.get_resource_sprite_key(), "spice", "Desert crop uses spice sprite")
+	assert_true(not EconomySystem.can_build(s, 0, ts.pos, "firebreak_trench", false), "Firebreak blocked on unharvested desert crop")
+	assert_true(EconomySystem.can_build(s, 0, ts.pos, "farm", false), "Can build Farm on desert crop")
+	assert_true(EconomySystem.construct_building(s, 0, ts.pos, "farm", ev), "Built Farm on desert crop")
+	assert_eq(ts.building, "farm", "Farm placed on desert crop")
+	assert_eq(ts.resource, "", "desert crop consumed by Farm")
+
+	# 4. Field fruit stays fruit sprite
+	var tf := s.get_tile(Vector2i(1, 1))
+	tf.terrain = "field"
+	tf.resource = "fruit"
+	assert_eq(tf.get_resource_sprite_key(), "fruit", "Field fruit keeps fruit sprite")
+
+	# 5. Mine builds on desert_mountain with ore
+	var tm := s.get_tile(Vector2i(3, 4))
+	tm.terrain = "desert_mountain"
+	tm.resource = "ore"
+	assert_true(EconomySystem.can_build(s, 0, tm.pos, "mine", false), "Can build Mine on desert_mountain ore")
+	assert_true(EconomySystem.construct_building(s, 0, tm.pos, "mine", ev), "Built Mine on desert_mountain ore")
+	assert_eq(tm.building, "mine", "Mine placed on desert_mountain")
+
+
 func _test_map_gen_and_ai_soak() -> void:
 	var s := MapGenerator.generate_match(14, "domination", 4242, false, 2)
 	assert_eq(s.tribes.size(), 2, "MapGenerator created 2 tribes")
 	assert_eq(s.cities.size(), 2, "MapGenerator placed 2 starting capitals")
 	assert_true(s.get_neutral_mobs().size() >= 4, "MapGenerator spawned neutral mobs")
 	var bad_fish := 0
+	var bad_beach := 0
+	var water_tiles := 0
 	for t in s.tiles:
 		if t.resource == "fish" and t.terrain != "water":
 			bad_fish += 1
+		if t.terrain == "water":
+			water_tiles += 1
+		if t.terrain in ["beach", "desert_beach"]:
+			var has_w := false
+			for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var nt := s.get_tile(t.pos + d)
+				if nt != null and nt.terrain == "water":
+					has_w = true
+					break
+			if not has_w:
+				bad_beach += 1
 	assert_eq(bad_fish, 0, "No fish resources placed on non-water tiles")
+	assert_eq(bad_beach, 0, "All beach/desert_beach tiles border water")
+	assert_true(water_tiles >= 18, "MapGenerator creates substantial navigable water (%d tiles)" % water_tiles)
 	var ev: Array[SimEvent] = []
 	for t in range(1, 25):
 		s.turn = t

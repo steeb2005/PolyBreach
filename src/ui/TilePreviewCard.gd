@@ -107,7 +107,15 @@ func refresh(state: GameState, cell: Vector2i) -> void:
 	if tile.is_village and city == null:
 		desc_lines.append("Stand on this village until next turn to found a City (+1★/t).")
 	if tile.resource != "":
-		desc_lines.append("• Resource: %s" % tile.resource.capitalize())
+		var res_label := tile.resource.capitalize()
+		var res_hint := ""
+		match tile.resource:
+			"fruit": res_hint = " (Harvest: +1 Pop, Organization)"
+			"crop": res_hint = " (Builds Farm: +2 Pop)"
+			"animal": res_hint = " (Harvest: +1 Pop, Hunting)"
+			"ore": res_hint = " (Builds Mine: +2 Pop)"
+			"fish": res_hint = " (Harvest: +1 Pop, Fishing)"
+		desc_lines.append("• Resource: %s%s" % [res_label, res_hint])
 	if tile.building != "":
 		var bdef := GameData.get_building_def(tile.building)
 		desc_lines.append("• %s (%d/%d HP) — %s" % [bdef.get("name", tile.building), tile.building_hp, tile.building_max_hp, bdef.get("desc", "")])
@@ -129,6 +137,14 @@ func refresh(state: GameState, cell: Vector2i) -> void:
 		desc_lines.append("• Scorched Ash (+1★ build cost)")
 	if tile.terrain == "void":
 		desc_lines.append("• Void Chasm (erases pushed non-flying units)")
+	if tile.terrain == "desert_void":
+		desc_lines.append("• Mirage Sinkhole (erases pushed non-flying units)")
+	if tile.terrain == "desert_quicksand":
+		desc_lines.append("• Quicksand (stops move; deals 1 sink dmg on entry)")
+	if tile.terrain == "desert_forest":
+		desc_lines.append("• Oasis / Scrub Grove (1.5× DEF cover; slows move)")
+	if tile.terrain == "desert_mountain":
+		desc_lines.append("• Sandstone Mesa / Spire (requires Climbing; +1 Vision & 1.5× DEF)")
 	if tile.terrain in ["ice", "cracked_ice"]:
 		desc_lines.append("• %s (shatters into water on impact)" % t_name)
 	if desc_lines.is_empty():
@@ -193,8 +209,8 @@ func refresh(state: GameState, cell: Vector2i) -> void:
 		if EconomySystem.can_build(state, active_tr.id, tile.pos, bid_s, false):
 			build_ids.append(bid_s)
 	build_ids.sort_custom(func(a: String, b: String) -> bool:
-		var ra := 1 if str(GameData.get_building_def(a).get("requires_resource", "")) != "" else 0
-		var rb := 1 if str(GameData.get_building_def(b).get("requires_resource", "")) != "" else 0
+		var ra := 1 if EconomySystem.building_has_resource_req(GameData.get_building_def(a)) else 0
+		var rb := 1 if EconomySystem.building_has_resource_req(GameData.get_building_def(b)) else 0
 		if ra != rb:
 			return ra > rb
 		return a < b
@@ -291,7 +307,7 @@ class _TileDioramaView extends Control:
 
 		# 3. Resource overlay
 		if _tile.resource != "" and _tile.building == "" and _city == null:
-			var res_t := _get_tex("tiles/resource_%s.png" % _tile.resource)
+			var res_t := _get_tex("tiles/resource_%s.png" % _tile.get_resource_sprite_key())
 			if res_t != null:
 				draw_texture_rect(res_t, dst, false)
 
@@ -349,10 +365,27 @@ class _TileDioramaView extends Control:
 			"forest": return _get_tex("tiles/forest_%d.png" % (tile.variant % 3))
 			"burning_forest": return _get_tex("tiles/burning_forest_0.png")
 			"mountain": return _get_tex("tiles/mountain_%d.png" % (tile.variant % 2))
-			"desert": return _get_tex("tiles/desert_%d.png" % (tile.variant % 2))
+			"desert": return _get_tex("tiles/desert_%d.png" % (tile.variant % 4))
+			"desert_forest": return _get_tex("tiles/desert_forest_%d.png" % (tile.variant % 2))
+			"desert_mountain": return _get_tex("tiles/desert_mountain_%d.png" % (tile.variant % 2))
+			"desert_quicksand": return _get_tex("tiles/desert_quicksand_0.png")
+			"desert_void": return _get_tex("tiles/desert_void_0.png")
+			"desert_beach": return _get_tex("tiles/desert_beach_%d.png" % _get_beach_dir(tile))
 			"water": return _get_tex("tiles/water_0.png")
-			"beach": return _get_tex("tiles/beach_0.png")
+			"beach": return _get_tex("tiles/beach_%d.png" % _get_beach_dir(tile))
 			_: return _get_tex("tiles/%s_0.png" % tile.terrain)
+
+	func _get_beach_dir(tile: TileDataSim) -> int:
+		var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
+		for i in range(4):
+			var nt := _state.get_tile(tile.pos + dirs[i])
+			if nt != null and nt.terrain == "water":
+				return i
+		for i in range(4):
+			var nt := _state.get_tile(tile.pos + dirs[i])
+			if nt != null and nt.terrain in ["ice", "cracked_ice"]:
+				return i
+		return tile.variant % 4
 
 	func _get_burning_sheet(city: CitySim) -> Texture2D:
 		if city == null:

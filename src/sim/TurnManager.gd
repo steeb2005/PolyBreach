@@ -63,9 +63,12 @@ static func move_unit(state: GameState, unit_id: int, target_pos: Vector2i, even
 
 	var tile := state.get_tile(target_pos)
 	u.village_entered_turn = state.turn if (tile.is_village and state.get_city_at(target_pos) == null) else -1
-	# Entry hazard: Burning tile deals 1 fire dmg
+	# Entry hazard: Burning tile or Quicksand deals 1 dmg
 	if tile.is_burning():
 		DisplacementResolver.apply_flat_damage(state, u, 1, -1, events, true, true, null)
+		discovered = true
+	elif tile.terrain == "desert_quicksand" and not u.has_keyword("flying"):
+		DisplacementResolver.apply_flat_damage(state, u, 1, -1, events, false, true, null)
 		discovered = true
 
 	if not u.alive:

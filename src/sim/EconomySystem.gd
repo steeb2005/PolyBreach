@@ -100,6 +100,23 @@ static func get_harvest_tech(resource: String) -> String:
 	return ""
 
 
+static func building_has_resource_req(bdef: Dictionary) -> bool:
+	if str(bdef.get("requires_resource", "")) != "":
+		return true
+	var req_list: Array = bdef.get("requires_resources", [])
+	return not req_list.is_empty()
+
+
+static func building_matches_resource(bdef: Dictionary, resource: String) -> bool:
+	var single := str(bdef.get("requires_resource", ""))
+	if single != "":
+		return resource == single
+	var req_list: Array = bdef.get("requires_resources", [])
+	if not req_list.is_empty():
+		return req_list.has(resource)
+	return true
+
+
 static func can_harvest(state: GameState, tribe_id: int, pos: Vector2i) -> bool:
 	var t := state.get_tile(pos)
 	var tr := state.get_tribe(tribe_id)
@@ -174,8 +191,7 @@ static func can_build(state: GameState, tribe_id: int, pos: Vector2i, building_i
 		var allowed: Array = bdef.get("terrains", [])
 		if not allowed.has(t.terrain):
 			return false
-		var req_res := str(bdef.get("requires_resource", ""))
-		if req_res != "" and t.resource != req_res:
+		if not building_matches_resource(bdef, t.resource):
 			return false
 		if building_id in ["firebreak_trench", "oil_moat"] and t.resource == "crop":
 			return false
@@ -210,7 +226,7 @@ static func construct_building(state: GameState, tribe_id: int, pos: Vector2i, b
 	t.building_owner = tribe_id
 	t.building_max_hp = 3 if bdef.get("solid_bumper", false) else 2
 	t.building_hp = t.building_max_hp
-	if str(bdef.get("requires_resource", "")) != "":
+	if building_has_resource_req(bdef):
 		t.resource = ""
 
 	if building_id == "grand_shrine":

@@ -148,7 +148,7 @@ static func create_debug_gallery() -> GameState:
 	s.fog_enabled = true
 	s.turn = 1
 	s.rng_seed = 999
-	s.init_grid(14, 14)
+	s.init_grid(14, 21)
 
 	# Player tribe (all techs unlocked, plenty of Stars for inspecting/testing)
 	var p0 := TribeSim.new()
@@ -162,7 +162,7 @@ static func create_debug_gallery() -> GameState:
 	for tid in GameData.techs.keys():
 		all_techs.append(str(tid))
 	p0.techs.assign(all_techs)
-	p0.init_fog(14 * 14, true) # Reveal everything except the 2x2 Fog sample patch
+	p0.init_fog(14 * 21, true) # Reveal everything except the 2x2 Fog sample patch
 	s.tribes.append(p0)
 
 	# Extra tribes solely for faction-color unit preview
@@ -177,7 +177,7 @@ static func create_debug_gallery() -> GameState:
 		tr.name = extra_factions[idx]["name"]
 		tr.faction_color = extra_factions[idx]["color"]
 		tr.is_ai = true
-		tr.init_fog(14 * 14, true)
+		tr.init_fog(14 * 21, true)
 		s.tribes.append(tr)
 
 	# Helper to paint a 2x2 terrain patch with cycling variants
@@ -330,6 +330,45 @@ static func create_debug_gallery() -> GameState:
 		tg.label = ms["lbl"]
 		m.telegraph = tg
 		s.add_unit(m)
+
+	# === ZONE D: SEAMLESS FOREST <-> DESERT BIOME MERGE SHOWCASE (Rows 15..20) ===
+	# Organic wavy ecological transition: lush pine forest -> field/scrub acacias ->
+	# palm oasis -> rippled dunes, sandstone mesas, quicksand, sinkhole & coast!
+	var merge_rows := [
+		["forest",   "forest",   "mountain", "forest",        "field",         "desert_mountain", "desert_mountain", "desert",          "desert",           "desert",          "desert",           "desert_mountain", "desert",           "desert"],
+		["forest",   "field",    "forest",   "forest",        "desert_forest", "desert_forest",   "desert",          "desert_mountain", "desert",           "desert_quicksand","desert",           "desert",          "desert_void",      "desert"],
+		["field",    "forest",   "field",    "desert_forest", "field",         "desert",          "desert_forest",   "desert",          "desert",           "desert",          "desert_forest",    "desert",          "desert",           "desert"],
+		["forest",   "field",    "forest",   "field",         "desert",        "desert_forest",   "desert",          "desert_quicksand","desert",           "desert",          "desert_beach",     "desert_beach",    "desert_beach",     "desert_beach"],
+		["beach",    "beach",    "field",    "beach",         "desert_beach",  "desert_beach",    "desert",          "desert",          "desert_beach",     "desert_beach",    "water",            "water",           "water",            "water"],
+		["water",    "water",    "beach",    "water",         "water",         "water",           "desert_beach",    "desert_beach",    "water",            "water",           "water",            "water",           "water",            "water"],
+	]
+	var merge_variants := [
+		[0, 1, 0, 2, 0, 0, 1, 0, 3, 1, 2, 0, 3, 0],
+		[1, 0, 0, 1, 1, 0, 3, 1, 0, 0, 3, 2, 0, 1],
+		[0, 2, 0, 1, 0, 2, 0, 3, 1, 3, 0, 3, 0, 3],
+		[2, 0, 1, 0, 3, 1, 0, 0, 2, 3, 0, 0, 0, 1],
+		[0, 0, 0, 0, 0, 0, 3, 1, 0, 0, 0, 0, 0, 0],
+		[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+	]
+	for ry in range(merge_rows.size()):
+		for rx in range(merge_rows[ry].size()):
+			var mt := s.get_tile(Vector2i(rx, 15 + ry))
+			if mt != null:
+				mt.terrain = merge_rows[ry][rx]
+				mt.variant = merge_variants[ry][rx]
+
+	# Desert natural resource showcase on Zone D (same IDs, biome-aware sprites!)
+	var desert_res_spots := [
+		{ "pos": Vector2i(11, 15), "res": "ore" },
+		{ "pos": Vector2i(8, 16), "res": "fruit" },
+		{ "pos": Vector2i(7, 17), "res": "crop" },
+		{ "pos": Vector2i(9, 17), "res": "animal" },
+		{ "pos": Vector2i(10, 17), "res": "fruit" },
+	]
+	for drs in desert_res_spots:
+		var drt := s.get_tile(drs["pos"])
+		if drt != null:
+			drt.resource = drs["res"]
 
 	# Keep the 2x2 Fog showcase tiles unrevealed even after cities/units were placed
 	for dy in range(2):
