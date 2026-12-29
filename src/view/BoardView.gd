@@ -493,9 +493,21 @@ func _draw_dynamic_entities() -> void:
 			mod = Color(0.65, 0.92, 1.0, 1.0)
 		_dynamic_layer.draw_texture_rect_region(draw_info["tex"], draw_info["dst"], draw_info["src"], mod)
 		if u.frozen:
-			var foot := IsoGrid.grid_to_unit_foot(u.pos)
-			_dynamic_layer.draw_rect(Rect2(foot.x - 9.0, foot.y - 26.0, 18.0, 26.0), Color(0.5, 0.9, 1.0, 0.28), true)
-			_dynamic_layer.draw_rect(Rect2(foot.x - 9.0, foot.y - 26.0, 18.0, 26.0), Color("80e5ff"), false, 1.5)
+			var ice_tex := _get_tex("vfx/unit_frozen_4dir.png")
+			if ice_tex != null:
+				var f_dir := clampi(u.facing_dir, 0, 3)
+				var ifw := float(ice_tex.get_width()) / 4.0
+				var ifh := float(ice_tex.get_height())
+				_dynamic_layer.draw_texture_rect_region(
+					ice_tex,
+					draw_info["dst"],
+					Rect2(float(f_dir) * ifw, 0.0, ifw, ifh),
+					Color.WHITE
+				)
+			else:
+				var foot := IsoGrid.grid_to_unit_foot(u.pos)
+				_dynamic_layer.draw_rect(Rect2(foot.x - 9.0, foot.y - 26.0, 18.0, 26.0), Color(0.5, 0.9, 1.0, 0.28), true)
+				_dynamic_layer.draw_rect(Rect2(foot.x - 9.0, foot.y - 26.0, 18.0, 26.0), Color("80e5ff"), false, 1.5)
 		elif not u.fireproof:
 			var ut_pos: Vector2i = _impact_holds[u.id]["pos"] if _impact_holds.has(u.id) else u.pos
 			var ut := state.get_tile(ut_pos)
@@ -585,7 +597,7 @@ func _draw_world_badges() -> void:
 			_ui_badge_layer.draw_rect(Rect2(act_pos - Vector2(1, 1), Vector2(4, 4)), UiTheme.COL_INK, true)
 			_ui_badge_layer.draw_rect(Rect2(act_pos, Vector2(2, 2)), act_col, true)
 
-		hp_labels.append({ "pos": bar_pos + Vector2(0, 10), "w": bar_w, "txt": ("★" + str(uhp)) if u.is_veteran else str(uhp) })
+		hp_labels.append({ "pos": bar_pos + Vector2(-2, 11.5), "w": bar_w + 4.0, "txt": ("★" + str(uhp)) if u.is_veteran else str(uhp) })
 
 	# Pass B: Compact Gothic City Banners (mini nameplate + full-width golden population pips)
 	var city_labels: Array[Dictionary] = []
@@ -638,7 +650,8 @@ func _draw_world_badges() -> void:
 	# Pass C: Single batched text pass using compact fallback_font (zero TTF rasterizer overhead!)
 	if _font_world != null:
 		for hl in hp_labels:
-			_ui_badge_layer.draw_string(_font_world, hl["pos"], hl["txt"], HORIZONTAL_ALIGNMENT_CENTER, hl["w"], 8, UiTheme.COL_CREAM)
+			_ui_badge_layer.draw_string_outline(_font_world, hl["pos"], hl["txt"], HORIZONTAL_ALIGNMENT_CENTER, hl["w"], 9, 3, UiTheme.COL_INK)
+			_ui_badge_layer.draw_string(_font_world, hl["pos"], hl["txt"], HORIZONTAL_ALIGNMENT_CENTER, hl["w"], 9, Color.WHITE)
 		for cl in city_labels:
 			_ui_badge_layer.draw_string(_font_world, cl["pos"], cl["txt"], HORIZONTAL_ALIGNMENT_CENTER, cl["w"], cl["sz"], cl["col"])
 

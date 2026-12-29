@@ -117,7 +117,7 @@ func _refresh_dynamic_info() -> void:
 	var c := _state.get_city_at(_selected_cell) if _state.in_bounds(_selected_cell) else null
 	if _city_info_lbl != null:
 		if c != null:
-			_city_info_lbl.text = "City: %s (Lv.%d | Pop %d | Wall: %s)" % [c.name, c.level, c.population, "YES" if c.has_wall else "No"]
+			_city_info_lbl.text = "City: %s (Lv.%d | Owner: T%d | Pop %d | Wall: %s)" % [c.name, c.level, c.owner_tribe_id, c.population, "YES" if c.has_wall else "No"]
 		else:
 			_city_info_lbl.text = "No city on selected tile (use Found City Here or click a City)."
 
@@ -246,6 +246,11 @@ func _build_city_tab() -> void:
 	box.add_child(crow)
 	_btn(crow, "Toggle City Wall", Color("3f4c63"), _on_toggle_wall)
 	_btn(crow, "Found City Here", Color("2e5c45"), _on_found_city)
+
+	var erow := HBoxContainer.new()
+	box.add_child(erow)
+	_btn(erow, "Give City to Enemy", Color("7a242e"), _on_toggle_city_enemy)
+	_btn(erow, "Found Enemy City Here", Color("5c1d24"), _on_found_enemy_city)
 
 	box.add_child(HSeparator.new())
 	_lbl(box, "EMPIRE / MATCH CHEATS", UiTheme.COL_GOLD)
@@ -644,6 +649,55 @@ func _on_found_city() -> void:
 	c.level = int(_city_lvl_spin.value)
 	_state.add_city(c)
 	_emit("Founded %s (Lv.%d) at %s" % [c.name, c.level, str(_selected_cell)])
+
+
+func _get_enemy_tribe_id() -> int:
+	if _state == null:
+		return 0
+	for tr in _state.tribes:
+		if tr.id != _state.active_tribe_id:
+			return tr.id
+	return _state.active_tribe_id
+
+
+func _on_toggle_city_enemy() -> void:
+	if not _require_cell():
+		return
+	var c := _state.get_city_at(_selected_cell)
+	if c == null:
+		return
+	var enemy_id := _get_enemy_tribe_id()
+	if enemy_id == _state.active_tribe_id:
+		_emit("No enemy tribe exists in this match.")
+		return
+	var new_owner := enemy_id if c.owner_tribe_id == _state.active_tribe_id else _state.active_tribe_id
+	c.owner_tribe_id = new_owner
+	c.connected_to_capital = false
+	var ev: Array[SimEvent] = []
+	EconomySystem.update_trade_connections(_state, _state.active_tribe_id, ev)
+	EconomySystem.update_trade_connections(_state, enemy_id, ev)
+	_emit("%s ownership set to Tribe %d" % [c.name, new_owner])
+
+
+func _on_found_enemy_city() -> void:
+	if not _require_cell() or _state.get_city_at(_selected_cell) != null:
+		return
+	var enemy_id := _get_enemy_tribe_id()
+	if enemy_id == _state.active_tribe_id:
+		_emit("No enemy tribe exists in this match.")
+		return
+	var t := _state.get_tile(_selected_cell)
+	t.terrain = "field"
+	t.building = ""
+	t.ruin = ""
+	t.is_village = false
+	var c := CitySim.new()
+	c.name = "Enemy Keep %d" % _state.next_city_id
+	c.owner_tribe_id = enemy_id
+	c.pos = _selected_cell
+	c.level = int(_city_lvl_spin.value)
+	_state.add_city(c)
+	_emit("Founded %s (Enemy T%d, Lv.%d) at %s" % [c.name, enemy_id, c.level, str(_selected_cell)])
 
 
 func _on_add_stars() -> void:

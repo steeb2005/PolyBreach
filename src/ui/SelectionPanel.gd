@@ -148,7 +148,7 @@ func _build_unit_section(state: GameState, u: UnitSim, tile: TileDataSim, city: 
 	if u.atk > 0:
 		var atk_targets := MovementResolver.get_standard_attack_targets(state, u)
 		var is_atk_aiming := (active_mode == "attack")
-		var atk_disabled := not u.can_standard_attack() or atk_targets.is_empty()
+		var atk_disabled := not u.can_standard_attack()
 		var atk_lbl := "⚔ Attack%s%s" % [
 			" (%d)" % atk_targets.size() if not atk_targets.is_empty() else "",
 			"  [AIMING]" if is_atk_aiming else "",

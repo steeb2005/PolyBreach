@@ -65,6 +65,7 @@ var score_plaque_lbl: Label
 var banner_lbl: Label
 var log_lbl: Label
 var undo_btn: Button
+var order_btn: Button
 var speed_btn: Button
 var end_turn_btn: Button
 var selection_panel: SelectionPanel
@@ -152,6 +153,12 @@ func _build_scene_tree() -> void:
 	UiTheme.style_button(next_btn, UiTheme.COL_PANEL_ALT, UiTheme.COL_STONE_HOVER, UiTheme.COL_CREAM, UiTheme.COL_BRASS_DARK)
 	next_btn.pressed.connect(_cycle_ready_unit)
 	top_row.add_child(next_btn)
+
+	order_btn = Button.new()
+	order_btn.tooltip_text = "Show enemy telegraph attack order (turns off when clicking any tile or unit)"
+	order_btn.pressed.connect(_toggle_attack_order)
+	top_row.add_child(order_btn)
+	_update_order_btn_style()
 
 	var dbg_btn := Button.new()
 	dbg_btn.text = "✦ Debug [F1]"
@@ -333,6 +340,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if k == KEY_ESCAPE:
 			if tech_modal.visible:
 				tech_modal.visible = false
+			elif overlay_view.show_attack_order:
+				overlay_view.show_attack_order = false
+				_update_order_btn_style()
+				overlay_view.queue_redraw()
 			elif armed_target_cell != Vector2i(-1, -1):
 				armed_target_cell = Vector2i(-1, -1)
 				_refresh_all()
@@ -393,14 +404,18 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _on_tile_clicked(cell: Vector2i) -> void:
+	if overlay_view.show_attack_order:
+		overlay_view.show_attack_order = false
+		_update_order_btn_style()
+		overlay_view.queue_redraw()
 	if not state.is_tile_revealed(state.active_tribe_id, cell):
 		return
 
 	var sel_u := state.get_unit_by_id(selected_unit_id)
 	var ev: Array[SimEvent] = []
 
-	# 1. If aiming a 1x/turn Relic/Special Ability (2-click Into the Breach confirmation!)
-	if sel_u != null and action_mode == "ability" and overlay_view.ability_cells.has(cell):
+	# 1. If aiming a 1x/turn Relic/Special Ability (2-click Into the Breach confirmation on valid targets!)
+	if sel_u != null and action_mode == "ability" and overlay_view.ability_valid_cells.has(cell):
 		if armed_target_cell != cell:
 			armed_target_cell = cell
 			AudioManager.play("click")
@@ -415,8 +430,8 @@ func _on_tile_clicked(cell: Vector2i) -> void:
 			_refresh_all()
 			return
 
-	# 2. If aiming a Standard Attack (2-click Into the Breach confirmation!)
-	if sel_u != null and action_mode == "attack" and overlay_view.attack_cells.has(cell):
+	# 2. If aiming a Standard Attack (2-click Into the Breach confirmation on actual hostile targets)
+	if sel_u != null and action_mode == "attack" and MovementResolver.get_standard_attack_targets(state, sel_u).has(cell):
 		if armed_target_cell != cell:
 			armed_target_cell = cell
 			AudioManager.play("click")
@@ -469,7 +484,11 @@ func _update_hover_preview() -> void:
 	if sel_u == null:
 		return
 	var target_c := overlay_view.hovered_cell
-	var valid_cells := overlay_view.ability_cells if action_mode == "ability" else overlay_view.attack_cells
+	var valid_cells: Array[Vector2i] = []
+	if action_mode == "ability":
+		valid_cells = overlay_view.ability_valid_cells
+	elif action_mode == "attack":
+		valid_cells = MovementResolver.get_standard_attack_targets(state, sel_u)
 	if not state.in_bounds(target_c) or not valid_cells.has(target_c):
 		target_c = armed_target_cell
 	if not state.in_bounds(target_c) or not valid_cells.has(target_c):
@@ -994,15 +1013,17 @@ func _refresh_all() -> void:
 	overlay_view.reachable_cells = []
 	overlay_view.attack_cells = []
 	overlay_view.ability_cells = []
+	overlay_view.ability_valid_cells = []
 
 	var sel_u := state.get_unit_by_id(selected_unit_id)
 	if sel_u != null and sel_u.alive and sel_u.tribe_id == state.active_tribe_id:
 		if action_mode == "ability" and sel_u.can_use_ability():
-			overlay_view.ability_cells = AbilityResolver.get_valid_targets(state, sel_u)
+			overlay_view.ability_cells = AbilityResolver.get_ability_range_tiles(state, sel_u)
+			overlay_view.ability_valid_cells = AbilityResolver.get_valid_targets(state, sel_u)
 			var adef := GameData.get_ability_def(sel_u.get_active_ability_id())
 			overlay_view.ability_color = Color(str(adef.get("color", "#38e8ff")))
 		elif action_mode == "attack" and sel_u.can_standard_attack():
-			overlay_view.attack_cells = MovementResolver.get_standard_attack_targets(state, sel_u)
+			overlay_view.attack_cells = MovementResolver.get_standard_attack_range_tiles(state, sel_u)
 		else:
 			action_mode = "normal"
 			overlay_view.reachable_cells = MovementResolver.get_reachable_tiles(state, sel_u)
@@ -1022,6 +1043,27 @@ func _toggle_debug_menu() -> void:
 	if debug_menu.visible:
 		debug_menu.bind_context(state, selected_cell, board_view)
 	AudioManager.play("click")
+
+
+func _toggle_attack_order() -> void:
+	overlay_view.show_attack_order = not overlay_view.show_attack_order
+	_update_order_btn_style()
+	overlay_view.queue_redraw()
+	AudioManager.play("click")
+
+
+func _update_order_btn_style() -> void:
+	if order_btn == null:
+		return
+	var on: bool = overlay_view != null and overlay_view.show_attack_order
+	order_btn.text = "⚔ Order [ON]" if on else "⚔ Order"
+	UiTheme.style_button(
+		order_btn,
+		Color("8a1e2b") if on else UiTheme.COL_PANEL_ALT,
+		Color("a82938") if on else UiTheme.COL_STONE_HOVER,
+		UiTheme.COL_GOLD if on else UiTheme.COL_CREAM,
+		UiTheme.COL_GOLD if on else UiTheme.COL_BRASS_DARK
+	)
 
 
 func _on_debug_state_changed(msg: String) -> void:

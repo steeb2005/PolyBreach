@@ -9,11 +9,13 @@ var armed_target_cell: Vector2i = Vector2i(-1, -1)
 var reachable_cells: Array[Vector2i] = []
 var attack_cells: Array[Vector2i] = []
 var ability_cells: Array[Vector2i] = []
+var ability_valid_cells: Array[Vector2i] = []
 var ability_color: Color = Color("5cd4c8")
 var preview_data: Dictionary = {}
 var preview_caster_id: int = -1
 var preview_target_cell: Vector2i = Vector2i(-1, -1)
 var preview_is_ability: bool = false
+var show_attack_order: bool = false
 
 var _time: float = 0.0
 var _redraw_accum: float = 0.0
@@ -153,17 +155,28 @@ func _draw() -> void:
 		draw_colored_polygon(poly, Color(0.32, 0.80, 0.78, 0.24))
 		_draw_poly_outline(poly, Color(0.45, 0.92, 0.90, 0.88), 1.5)
 
-	# 2. Standard Attack target tiles
+	# 2. Standard Attack range tiles (bright pulsing on hostile units, softer on empty tiles)
+	var viewer_tid := state.active_tribe_id
 	for p in attack_cells:
+		var occ := state.get_unit_at(p)
+		var has_foe := occ != null and occ.alive and occ.tribe_id != viewer_tid
 		var poly := IsoGrid.diamond_polygon(p, 2.0)
-		draw_colored_polygon(poly, Color(0.95, 0.20, 0.26, 0.28 * pulse))
-		_draw_poly_outline(poly, UiTheme.COL_RED, 2.0)
+		if has_foe:
+			draw_colored_polygon(poly, Color(0.95, 0.20, 0.26, 0.30 * pulse))
+			_draw_poly_outline(poly, UiTheme.COL_RED, 2.0)
+		else:
+			draw_colored_polygon(poly, Color(0.95, 0.20, 0.26, 0.14))
+			_draw_poly_outline(poly, Color(UiTheme.COL_RED.r, UiTheme.COL_RED.g, UiTheme.COL_RED.b, 0.65), 1.5)
 
-	# 3. Relic / Special Ability target tiles
+	# 3. Relic / Special Ability range tiles (bright pulsing on valid targets, softer on empty tiles)
 	for p in ability_cells:
 		var poly := IsoGrid.diamond_polygon(p, 2.0)
-		draw_colored_polygon(poly, Color(ability_color.r, ability_color.g, ability_color.b, 0.30 * pulse))
-		_draw_poly_outline(poly, ability_color, 2.0)
+		if ability_valid_cells.has(p):
+			draw_colored_polygon(poly, Color(ability_color.r, ability_color.g, ability_color.b, 0.30 * pulse))
+			_draw_poly_outline(poly, ability_color, 2.0)
+		else:
+			draw_colored_polygon(poly, Color(ability_color.r, ability_color.g, ability_color.b, 0.13))
+			_draw_poly_outline(poly, Color(ability_color.r, ability_color.g, ability_color.b, 0.60), 1.5)
 
 	# 4. Selected, Armed Target & Hovered tile outlines
 	if state.in_bounds(selected_cell):
@@ -191,7 +204,7 @@ func _draw_enemy_telegraphs(pulse: float) -> void:
 			redirected_ids[ch["unit_id"]] = ch
 
 	for u in state.units:
-		if not u.alive or u.telegraph == null:
+		if not u.alive or u.telegraph == null or u.frozen:
 			continue
 		if not state.is_tile_revealed(viewer_tribe_id, u.pos):
 			continue
@@ -203,13 +216,9 @@ func _draw_enemy_telegraphs(pulse: float) -> void:
 
 		var col := Color(0.55, 0.52, 0.60, 0.45) if (is_cancelled or has_preview_change) else Color(1.0, 0.22, 0.28, 0.94 * pulse)
 
-		# Gothic Crimson Priority Medallion above telegraphing monster
-		var badge_pos := origin_c + Vector2(-13, -30)
-		draw_circle(badge_pos, 6.5, UiTheme.COL_INK)
-		draw_circle(badge_pos, 5.2, Color("b8222e") if not is_cancelled else Color("4a4557"))
-		draw_arc(badge_pos, 5.8, 0.0, TAU, 16, UiTheme.COL_GOLD if not is_cancelled else Color("757085"), 1.0)
-		if _font_bold != null:
-			draw_string(_font_bold, badge_pos + Vector2(-4, 3), str(tg.priority), HORIZONTAL_ALIGNMENT_CENTER, 8.0, 8, UiTheme.COL_CREAM)
+		if show_attack_order and not is_cancelled:
+			# Attack Order mode: draw big bold red order number centered on the attacking mob!
+			_draw_gothic_damage_number(origin_c, tg.priority, false, Color("ff3b47"))
 
 		for tp in cells:
 			var target_c := IsoGrid.grid_to_diamond_center(tp)
@@ -221,6 +230,9 @@ func _draw_enemy_telegraphs(pulse: float) -> void:
 				_draw_curved_arc(origin_c + Vector2(0, -14), target_c, col, 2.0)
 			else:
 				_draw_dashed_arrow(origin_c + Vector2(0, -12), target_c, col, 2.0)
+
+			if show_attack_order:
+				continue
 
 			# Only show damage numbers when this monster is actually clicked/selected!
 			var show_dmg := (u.pos == selected_cell)
@@ -282,7 +294,7 @@ func _draw_itb_warning_triangle(center: Vector2) -> void:
 		draw_string(_font_bold, center + Vector2(-4.0, 4.5), "!", HORIZONTAL_ALIGNMENT_CENTER, 8.0, 10, UiTheme.COL_INK)
 
 
-func _draw_gothic_damage_number(center: Vector2, amt: int, is_lethal: bool = false) -> void:
+func _draw_gothic_damage_number(center: Vector2, amt: int, is_lethal: bool = false, color_override: Color = Color.TRANSPARENT) -> void:
 	var fnt := _font_gothic if _font_gothic != null else _font_bold
 	if fnt == null:
 		return
@@ -298,7 +310,7 @@ func _draw_gothic_damage_number(center: Vector2, amt: int, is_lethal: bool = fal
 		Vector2(-1.5, -1.5), Vector2(1.5, -1.5), Vector2(-1.5, 1.5), Vector2(1.5, 1.5),
 	]:
 		draw_string(fnt, draw_pos + off, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, UiTheme.COL_INK)
-	var fill_col := Color("ff5a52") if is_lethal else Color("ffe03d")
+	var fill_col := color_override if color_override.a > 0.0 else (Color("ff5a52") if is_lethal else Color("ffe03d"))
 	draw_string(fnt, draw_pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, fill_col)
 
 

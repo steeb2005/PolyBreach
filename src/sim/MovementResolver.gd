@@ -72,6 +72,24 @@ static func _adjacent_to_hostile(state: GameState, pos: Vector2i, my_tribe: int)
 	return false
 
 
+static func get_standard_attack_range_tiles(state: GameState, unit: UnitSim) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if unit == null or not unit.can_standard_attack():
+		return out
+	var rng := unit.attack_range
+	if unit.is_veteran and unit.veteran_trait == "keen_eye":
+		var t := state.get_tile(unit.pos)
+		if t != null and t.terrain == "mountain":
+			rng += 1
+	for y in range(state.height):
+		for x in range(state.width):
+			var p := Vector2i(x, y)
+			var dist := absi(p.x - unit.pos.x) + absi(p.y - unit.pos.y)
+			if dist >= 1 and dist <= rng and state.is_tile_revealed(unit.tribe_id, p):
+				out.append(p)
+	return out
+
+
 static func get_standard_attack_targets(state: GameState, unit: UnitSim) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	if unit == null or not unit.can_standard_attack():

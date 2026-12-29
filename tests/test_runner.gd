@@ -311,6 +311,11 @@ func _test_map_gen_and_ai_soak() -> void:
 	assert_eq(s.tribes.size(), 2, "MapGenerator created 2 tribes")
 	assert_eq(s.cities.size(), 2, "MapGenerator placed 2 starting capitals")
 	assert_true(s.get_neutral_mobs().size() >= 4, "MapGenerator spawned neutral mobs")
+	var bad_fish := 0
+	for t in s.tiles:
+		if t.resource == "fish" and t.terrain != "water":
+			bad_fish += 1
+	assert_eq(bad_fish, 0, "No fish resources placed on non-water tiles")
 	var ev: Array[SimEvent] = []
 	for t in range(1, 25):
 		s.turn = t

@@ -257,6 +257,7 @@ static func _clear_safe_starting_ring(s: GameState, center: Vector2i, rng: Rando
 			var t := s.get_tile(p)
 			if t != null and t.terrain in ["void", "water"]:
 				t.terrain = "field" if rng.randf() < 0.7 else "forest"
+				t.resource = ""
 
 
 static func _too_close_to_cities(s: GameState, p: Vector2i, min_dist: int) -> bool:

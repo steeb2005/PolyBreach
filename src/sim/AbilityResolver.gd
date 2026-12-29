@@ -2,6 +2,33 @@ class_name AbilityResolver
 extends RefCounted
 
 
+static func get_ability_range_tiles(state: GameState, unit: UnitSim) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if unit == null or not unit.can_use_ability():
+		return out
+	var aid := unit.get_active_ability_id()
+	var adef := GameData.get_ability_def(aid)
+	var rmin := int(adef.get("range_min", 1))
+	var rmax := int(adef.get("range_max", 2))
+	if unit.is_veteran and unit.veteran_trait == "keen_eye":
+		var ut := state.get_tile(unit.pos)
+		if ut != null and ut.terrain == "mountain":
+			rmax += 1
+	var ortho_only := aid in ["ram_punch", "kinetic_gauntlet", "joust_skewer", "shield_brace"] or (aid == "void_pull" and not unit.has_upgrade("void_all4"))
+	for y in range(state.height):
+		for x in range(state.width):
+			var p := Vector2i(x, y)
+			var dist := absi(p.x - unit.pos.x) + absi(p.y - unit.pos.y)
+			if dist < rmin or dist > rmax:
+				continue
+			if ortho_only and (p.x != unit.pos.x and p.y != unit.pos.y):
+				continue
+			if not state.is_tile_revealed(unit.tribe_id, p):
+				continue
+			out.append(p)
+	return out
+
+
 static func get_valid_targets(state: GameState, unit: UnitSim) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	if unit == null or not unit.can_use_ability():
