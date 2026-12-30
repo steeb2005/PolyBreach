@@ -119,7 +119,7 @@ static func ignite_tile(state: GameState, pos: Vector2i, events: Array[SimEvent]
 
 static func shatter_ice(state: GameState, pos: Vector2i, source_tribe: int, events: Array[SimEvent]) -> void:
 	var t := state.get_tile(pos)
-	if t == null or t.has_causeway:
+	if t == null:
 		return
 	t.terrain = "water"
 	t.burn_turns = 0
@@ -131,7 +131,7 @@ static func shatter_ice(state: GameState, pos: Vector2i, source_tribe: int, even
 
 static func impact_ice(state: GameState, pos: Vector2i, source_tribe: int, events: Array[SimEvent]) -> void:
 	var t := state.get_tile(pos)
-	if t == null or t.has_causeway:
+	if t == null:
 		return
 	if t.terrain == "ice":
 		t.terrain = "cracked_ice"
@@ -198,7 +198,7 @@ static func push_unit(state: GameState, target: UnitSim, dir: Vector2i, dist: in
 			events.append(SimEvent.make("TELEGRAPH_SHIFT", prev_pos, next_pos, 0, "telegraph", "Aim Shifted!", target.id))
 
 		# Check tile entry hazards
-		if next_tile.terrain == "water" and not next_tile.has_causeway:
+		if next_tile.terrain == "water":
 			_handle_water_entry(state, target, source_tribe, events, source_unit)
 			break
 		elif next_tile.terrain in ["void", "desert_void"]:
@@ -208,14 +208,6 @@ static func push_unit(state: GameState, target: UnitSim, dir: Vector2i, dist: in
 			apply_flat_damage(state, target, 1, source_tribe, events, false, true, source_unit)
 		elif next_tile.is_burning():
 			apply_flat_damage(state, target, 1, source_tribe, events, true, true, source_unit)
-
-		if next_tile.building == "firebreak_trench":
-			target.escape_used = true
-			apply_flat_damage(state, target, 1, source_tribe, events, false, true, source_unit)
-		elif next_tile.building == "oil_moat":
-			target.oil_soaked = true
-			if next_tile.is_burning() or (source_unit != null and source_unit.get_active_ability_id() in ["ember_torch", "ember_arrow"]):
-				apply_flat_damage(state, target, 2, source_tribe, events, true, true, source_unit)
 
 		if next_tile.has_smoke() and target.telegraph != null and not target.telegraph.cancelled:
 			cancel_telegraph(state, target, source_unit, events, "Smoked!")
@@ -231,7 +223,6 @@ static func push_unit(state: GameState, target: UnitSim, dir: Vector2i, dist: in
 
 
 static func _handle_water_entry(state: GameState, target: UnitSim, source_tribe: int, events: Array[SimEvent], source_unit: UnitSim) -> void:
-	target.oil_soaked = false
 	var tr := state.get_tribe(target.tribe_id)
 	var can_swim := tr != null and (tr.has_tech("sailing") or tr.has_tech("aquatism"))
 	if target.has_keyword("flying") or can_swim:

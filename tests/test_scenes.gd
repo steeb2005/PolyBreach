@@ -41,13 +41,67 @@ func _ready() -> void:
 			else:
 				print("Live hover preview verified OK (telegraph_changes=%d)" % (game_inst.overlay_view.preview_data["telegraph_changes"] as Array).size())
 
-			# Test Tech Tree modal
+			# Test Tech Tree modal + unlock sprite paths for forest & desert tribes
 			game_inst._open_tech_tree()
 			if not game_inst.tech_modal.visible:
 				push_error("TechTreeModal did not open")
 				failures += 1
 			else:
-				print("TechTreeModal opened OK")
+				var missing_sprites := 0
+				for tid_k in GameData.techs.keys():
+					var t_blue := TribeSim.new()
+					t_blue.faction_color = "blue"
+					for e: Dictionary in game_inst.tech_modal._get_tech_unlock_entries(str(tid_k), t_blue):
+						for key_p: String in ["bg", "fg"]:
+							var rp := str(e.get(key_p, ""))
+							if rp != "" and game_inst.tech_modal._get_tex(rp) == null:
+								push_error("Missing Grimoire unlock sprite (blue/%s): %s" % [str(tid_k), rp])
+								missing_sprites += 1
+					var t_amber := TribeSim.new()
+					t_amber.faction_color = "amber"
+					for e: Dictionary in game_inst.tech_modal._get_tech_unlock_entries(str(tid_k), t_amber):
+						for key_p: String in ["bg", "fg"]:
+							var rp := str(e.get(key_p, ""))
+							if rp != "" and game_inst.tech_modal._get_tex(rp) == null:
+								push_error("Missing Grimoire unlock sprite (amber/%s): %s" % [str(tid_k), rp])
+								missing_sprites += 1
+						if e.has("ship") and game_inst.tech_modal._get_ship_tex(str(e["ship"])) == null:
+							push_error("Missing Grimoire ship sprite (%s): %s" % [str(tid_k), str(e["ship"])])
+							missing_sprites += 1
+				if missing_sprites > 0:
+					failures += missing_sprites
+				else:
+					# Verify clicking an unlock sprite card swaps bottom section into fixed detail box
+					# AND that hovering every tech (sealed/ready/unlocked) never resizes the Grimoire!
+					game_inst.tech_modal._selected_tech_id = "mathematics"
+					game_inst.tech_modal._selected_unlock_idx = -1
+					game_inst.tech_modal._update_inspector()
+					var base_min_sz := game_inst.tech_modal.get_combined_minimum_size()
+					var size_drifted := false
+					for tid_chk in GameData.techs.keys():
+						game_inst.tech_modal._hovered_tech_id = str(tid_chk)
+						game_inst.tech_modal._selected_unlock_idx = -1
+						game_inst.tech_modal._update_inspector()
+						var cur_sz := game_inst.tech_modal.get_combined_minimum_size()
+						if cur_sz != base_min_sz:
+							push_error("Grimoire resized on %s: %s -> %s" % [str(tid_chk), str(base_min_sz), str(cur_sz)])
+							size_drifted = true
+							break
+					game_inst.tech_modal._hovered_tech_id = ""
+					game_inst.tech_modal._selected_tech_id = "mathematics"
+					game_inst.tech_modal._selected_unlock_idx = 0
+					game_inst.tech_modal._update_inspector()
+					var det_sz := game_inst.tech_modal.get_combined_minimum_size()
+					if det_sz != base_min_sz:
+						push_error("Grimoire resized on detail swap: %s -> %s" % [str(base_min_sz), str(det_sz)])
+						size_drifted = true
+					if size_drifted:
+						failures += 1
+					elif not game_inst.tech_modal._detail_box.visible or (game_inst.tech_modal._overview_box.get_parent() as Control).visible or not game_inst.tech_modal._insp_desc.text.contains("Cost:"):
+						push_error("TechTreeModal unlock click detail swap failed")
+						failures += 1
+					else:
+						print("TechTreeModal fixed size (%s) across all 25 techs & detail swap verified OK" % str(base_min_sz))
 
 			# Test Pause Menu modal
 			game_inst._open_pause_menu()
@@ -97,8 +151,23 @@ func _ready() -> void:
 			if dc_l5 == null or not dc_l5.is_desert or fc_l5 == null or fc_l5.is_desert:
 				push_error("Debug Gallery Zone E desert city check failed")
 				failures += 1
+			elif not ResourceLoader.exists("res://assets/sprites/units/azure_vanguard/warrior_front.png") or not ResourceLoader.exists("res://assets/sprites/units/sunblade_sultanate/warrior_front.png"):
+				push_error("Renamed unit sprite folders not found by ResourceLoader")
+				failures += 1
 			else:
-				print("Debug Gallery (Zone E Desert Cities & Burning Siege) verified OK")
+				print("Debug Gallery (Zone E Desert Cities & Burning Siege) + renamed unit folders verified OK")
+
+			# Test AudioManager SFX files exist & load
+			var missing_sfx := 0
+			for sfx_key in AudioManager.SFX_FILES.keys():
+				var sfx_path: String = str(AudioManager.SFX_FILES[sfx_key])
+				if not ResourceLoader.exists(sfx_path) or (load(sfx_path) as AudioStream) == null:
+					push_error("Missing or invalid SFX (%s): %s" % [str(sfx_key), sfx_path])
+					missing_sfx += 1
+			if missing_sfx > 0 or AudioManager.SFX_FILES.size() != 13:
+				failures += max(missing_sfx, 1)
+			else:
+				print("AudioManager SFX bank verified OK (%d WAV files loaded)" % AudioManager.SFX_FILES.size())
 
 	print("=== Scene Smoke Test Result: %d failures ===" % failures)
 	get_tree().quit(0 if failures == 0 else 1)

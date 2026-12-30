@@ -2,7 +2,7 @@ class_name TilePreviewCard
 extends PanelContainer
 
 ## Bottom-right HUD card displaying a full layered isometric preview of the
-## clicked tile (terrain, road/causeway, resources, structures, city, village,
+## clicked tile (terrain, road, resources, structures, city, village,
 ## ruin, dropped relic, smoke/fire), its description, and contextual economy
 ## or city-training actions.
 
@@ -119,9 +119,7 @@ func refresh(state: GameState, cell: Vector2i) -> void:
 	if tile.building != "":
 		var bdef := GameData.get_building_def(tile.building)
 		desc_lines.append("• %s (%d/%d HP) — %s" % [bdef.get("name", tile.building), tile.building_hp, tile.building_max_hp, bdef.get("desc", "")])
-	if tile.has_causeway:
-		desc_lines.append("• Stone Causeway (fireproof road)")
-	elif tile.has_road:
+	if tile.has_road:
 		desc_lines.append("• Road (fast move & trade link)")
 	if tile.ruin != "" and not tile.ruin_claimed:
 		var rdef2 := GameData.get_ruin_def(tile.ruin)
@@ -256,7 +254,10 @@ func _add_compact_btn(parent: Node, txt: String, col: Color, disabled: bool, cb:
 	b.disabled = disabled
 	UiTheme.style_button(b, col, col.lightened(0.18), UiTheme.COL_CREAM, border)
 	b.add_theme_font_size_override("font_size", 10)
-	b.pressed.connect(cb)
+	b.pressed.connect(func() -> void:
+		AudioManager.play("click")
+		cb.call()
+	)
 	parent.add_child(b)
 	return b
 
@@ -298,13 +299,7 @@ class _TileDioramaView extends Control:
 		if t_tex != null:
 			draw_texture_rect(t_tex, dst, false)
 
-		# 2. Causeway
-		if _tile.has_causeway:
-			var cw := _get_tex("structures/stone_causeway.png")
-			if cw != null:
-				draw_texture_rect(cw, dst, false)
-
-		# 3. Resource overlay
+		# 2. Resource overlay
 		if _tile.resource != "" and _tile.building == "" and _city == null:
 			var res_t := _get_tex("tiles/resource_%s.png" % _tile.get_resource_sprite_key())
 			if res_t != null:

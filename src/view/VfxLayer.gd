@@ -23,11 +23,20 @@ func _ready() -> void:
 
 
 func spawn_events(events: Array[SimEvent], cam: CameraController = null) -> void:
+	var has_ignite := false
+	var has_bump := false
+	for ev in events:
+		if ev.type == "IGNITE":
+			has_ignite = true
+		elif ev.type == "BUMP":
+			has_bump = true
 	for ev in events:
 		match ev.type:
 			"VFX":
 				_spawn_vfx(ev.tag, ev.from_pos, ev.to_pos)
 				_play_sfx_for_tag(ev.tag)
+			"TELEGRAPH_FIRE":
+				_play_telegraph_sfx(ev.tag, has_ignite, has_bump)
 			"DAMAGE":
 				if ev.text != "":
 					var col := Color("ff7a1a") if ev.tag == "fire" else Color("ff4757")
@@ -62,13 +71,30 @@ func spawn_events(events: Array[SimEvent], cam: CameraController = null) -> void
 func _play_sfx_for_tag(tag: String) -> void:
 	match tag:
 		"fire", "fire_burst", "ember_torch": AudioManager.play("fire")
-		"kinetic", "cannonball", "kinetic_gauntlet": AudioManager.play("bump")
+		"kinetic", "cannonball": AudioManager.play("bump")
+		"kinetic_gauntlet": AudioManager.play("kinetic_gauntlet")
 		"storm", "storm_primary": AudioManager.play("lightning")
 		"storm_chain": pass
 		"void", "void_singularity": AudioManager.play("void")
 		"frost", "frost_sigil": AudioManager.play("frost")
 		"judgment", "judgment_crest": AudioManager.play("judgment")
 		"slash", "arrow", "overwatch": AudioManager.play("slash")
+
+
+func _play_telegraph_sfx(kind: String, has_ignite: bool, has_bump: bool) -> void:
+	match kind:
+		"directional_melee":
+			AudioManager.play("slash")
+		"directional_ignite", "directional_line":
+			if not has_ignite:
+				AudioManager.play("fire")
+		"lobbed_offset", "radial_slam":
+			if not has_bump:
+				AudioManager.play("bump")
+		"pull_beam":
+			AudioManager.play("void")
+		_:
+			AudioManager.play("slash")
 
 
 func queue_impact(impact_id: int, events: Array[SimEvent], cam: CameraController = null) -> void:

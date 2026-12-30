@@ -68,7 +68,7 @@ func refresh(state: GameState, cell: Vector2i, active_mode: String) -> bool:
 	if u.is_mob:
 		ppath = "res://assets/sprites/mobs/%s.png" % u.unit_type
 	else:
-		var fcol := tr.faction_color if tr != null else "blue"
+		var fcol := tr.get_unit_folder() if tr != null else TribeSim.get_unit_folder_for_color("blue")
 		ppath = "res://assets/sprites/units/%s/%s_front.png" % [fcol, u.unit_type]
 	_portrait_rect.texture = (load(ppath) as Texture2D) if ResourceLoader.exists(ppath) else null
 
@@ -231,15 +231,11 @@ func refresh(state: GameState, cell: Vector2i, active_mode: String) -> bool:
 		, UiTheme.COL_GREEN)
 		b_rec.tooltip_text = "Mend adjacent allies (+4 HP) or recover own HP."
 
-	# 4. Claim Ruin (remains manual)
-	if tile != null and tile.ruin != "" and not tile.ruin_claimed:
-		_add_action_btn(act_row, "★ Claim Ruin", Color("5c4318"), u.acted_this_turn or u.frozen or u.stunned, func() -> void:
-			action_requested.emit("claim", { "unit_id": u.id })
-		, UiTheme.COL_GOLD)
-
-	# 5. Siege / Auto-Capture indicator plaque
+	# 4. Hold-1-turn status plaques (Village / Enemy City / Ruin / Dropped Relic)
 	var on_unclaimed_village := tile != null and tile.is_village and city == null
 	var on_enemy_city := city != null and city.owner_tribe_id != u.tribe_id
+	var on_unclaimed_ruin := tile != null and tile.ruin != "" and not tile.ruin_claimed
+	var on_dropped_relic := tile != null and tile.dropped_relic != "" and (tile.ruin == "" or tile.ruin_claimed)
 	if on_unclaimed_village or on_enemy_city:
 		var cap_p := PanelContainer.new()
 		var b_col := UiTheme.COL_RED if on_enemy_city else UiTheme.COL_GOLD
@@ -249,6 +245,14 @@ func refresh(state: GameState, cell: Vector2i, active_mode: String) -> bool:
 		cl.text = "🔥 Capturing %s (hold 1t)" % ("City" if on_enemy_city else "Village")
 		UiTheme.style_section_header(cl, 11, b_col)
 		cap_p.add_child(cl)
+	elif on_unclaimed_ruin or on_dropped_relic:
+		var clm_p := PanelContainer.new()
+		clm_p.add_theme_stylebox_override("panel", UiTheme.plaque_box(Color("3b2c12"), UiTheme.COL_GOLD))
+		act_row.add_child(clm_p)
+		var rlbl := Label.new()
+		rlbl.text = "★ Claiming %s (hold 1t)" % ("Ruin" if on_unclaimed_ruin else "Relic")
+		UiTheme.style_section_header(rlbl, 11, UiTheme.COL_GOLD)
+		clm_p.add_child(rlbl)
 
 	# Row 4: Compact A/B Star Upgrades row (only for awakened units with unpurchased upgrades)
 	if u.is_awakened:
@@ -326,6 +330,9 @@ func _add_action_btn(parent: Node, txt: String, col: Color, disabled: bool, cb: 
 	b.disabled = disabled
 	UiTheme.style_button(b, col, col.lightened(0.18), UiTheme.COL_CREAM, border)
 	b.add_theme_font_size_override("font_size", 11)
-	b.pressed.connect(cb)
+	b.pressed.connect(func() -> void:
+		AudioManager.play("click")
+		cb.call()
+	)
 	parent.add_child(b)
 	return b

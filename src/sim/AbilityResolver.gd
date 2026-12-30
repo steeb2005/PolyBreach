@@ -94,7 +94,7 @@ static func _is_target_valid_for(state: GameState, unit: UnitSim, aid: String, p
 			return true
 		"ember_torch", "ember_arrow":
 			# Any unit or ignitable terrain (Forest, Ice, Cracked Ice, Oil Moat)
-			return occ != null or tile.terrain in ["forest", "ice", "cracked_ice"] or tile.building == "oil_moat"
+			return occ != null or tile.terrain in ["forest", "ice", "cracked_ice"]
 		"storm_conduit":
 			return occ != null and occ.tribe_id != unit.tribe_id
 		"frost_sigil":

@@ -2,10 +2,10 @@ class_name MapGenerator
 extends RefCounted
 
 const TRIBE_CONFIGS := [
-	{ "name": "Azure Vanguard", "color": "blue", "capital": "Aurelia", "biome": "forest" },
-	{ "name": "Crimson Pact", "color": "red", "capital": "Cinderkeep", "biome": "forest" },
-	{ "name": "Sunblade Sultanate", "color": "amber", "capital": "Sunspire", "biome": "desert" },
-	{ "name": "Verdant Tide", "color": "teal", "capital": "Tidehaven", "biome": "forest" },
+	{ "name": "Azure Vanguard", "color": "blue", "capital": "Aurelia", "biome": "forest", "starting_tech": "organization" },
+	{ "name": "Crimson Pact", "color": "red", "capital": "Cinderkeep", "biome": "forest", "starting_tech": "hunting" },
+	{ "name": "Sunblade Sultanate", "color": "amber", "capital": "Sunspire", "biome": "desert", "starting_tech": "riding" },
+	{ "name": "Verdant Tide", "color": "teal", "capital": "Tidehaven", "biome": "forest", "starting_tech": "hunting" },
 ]
 
 const ORTHO_DIRS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
@@ -46,7 +46,7 @@ static func generate_match(grid_size: int = 14, mode: String = "domination", see
 		tr.faction_color = cfg["color"]
 		tr.is_ai = false if i == 0 else (false if (hotseat and i == 1) else true)
 		tr.stars = 5
-		tr.techs.assign(["hunting"] if i % 2 == 0 else ["organization"])
+		tr.techs.assign([str(cfg.get("starting_tech", "hunting"))])
 		tr.awakening_cap = 2
 		tr.init_fog(count, false)
 		s.tribes.append(tr)
@@ -274,7 +274,8 @@ static func generate_match(grid_size: int = 14, mode: String = "domination", see
 		var anchor := spawn_anchors[i]
 		var cfg: Dictionary = ordered_cfgs[i]
 		var is_desert_start := str(cfg.get("biome", "forest")) == "desert"
-		_clear_safe_starting_ring(s, anchor, rng, is_desert_start)
+		var start_tech := str(cfg.get("starting_tech", "hunting"))
+		_clear_safe_starting_ring(s, anchor, rng, is_desert_start, start_tech)
 
 		var cap := CitySim.new()
 		cap.name = cfg["capital"]
@@ -285,7 +286,8 @@ static func generate_match(grid_size: int = 14, mode: String = "domination", see
 		cap.is_desert = is_desert_start
 		s.add_city(cap)
 
-		var w := UnitSim.create_playable(0, i, "warrior", anchor, cap.id)
+		var start_unit_type := "rider" if (is_desert_start or start_tech == "riding") else "warrior"
+		var w := UnitSim.create_playable(0, i, start_unit_type, anchor, cap.id)
 		s.add_unit(w)
 		var scout_pos := anchor + (Vector2i(1, 0) if anchor.x < grid_size / 2 else Vector2i(-1, 0))
 		if s.in_bounds(scout_pos) and s.get_unit_at(scout_pos) == null:
@@ -491,7 +493,7 @@ static func _pick_spawn_anchors(grid_size: int, tribe_count: int, rng: RandomNum
 	return corners
 
 
-static func _clear_safe_starting_ring(s: GameState, center: Vector2i, rng: RandomNumberGenerator, is_desert: bool = false) -> void:
+static func _clear_safe_starting_ring(s: GameState, center: Vector2i, rng: RandomNumberGenerator, is_desert: bool = false, starting_tech: String = "") -> void:
 	var ct := s.get_tile(center)
 	ct.terrain = "desert" if is_desert else "field"
 	ct.resource = ""
@@ -501,6 +503,9 @@ static func _clear_safe_starting_ring(s: GameState, center: Vector2i, rng: Rando
 		{ "offset": Vector2i(-1, 0), "terrain": "desert" if is_desert else "field", "res": "crop" },
 		{ "offset": Vector2i(0, -1), "terrain": "desert_mountain" if is_desert else "mountain", "res": "ore" },
 	]
+	if starting_tech == "organization":
+		# Guarantee a 2nd harvestable fruit inside the capital ring so Level 2 (2 Pop) is immediately reachable!
+		guaranteed.append({ "offset": Vector2i(1, 1), "terrain": "desert" if is_desert else "field", "res": "fruit" })
 	for g in guaranteed:
 		var p: Vector2i = center + g["offset"]
 		var t := s.get_tile(p)

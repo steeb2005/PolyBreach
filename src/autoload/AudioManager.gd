@@ -1,6 +1,21 @@
 extends Node
 
 const SAMPLE_RATE := 22050
+const SFX_FILES: Dictionary = {
+	"slash": "res://assets/audio/sfx/slash.wav",                       # FGHTImpt_HIT-Smack_HY_PC-002
+	"lightning": "res://assets/audio/sfx/lightning.wav",               # DSGNImpt_EXPLOSION-Electric Hit_HY_PC-004
+	"fire": "res://assets/audio/sfx/fire.wav",                         # DSGNImpt_EXPLOSION-Pyro Burst_HY_PC-001
+	"kinetic_gauntlet": "res://assets/audio/sfx/kinetic_gauntlet.wav", # DSGNImpt_MELEE-Hollow Punch_HY_PC-006
+	"bump": "res://assets/audio/sfx/bump.wav",                         # FGHTImpt_HIT-Strong Smack_HY_PC-003
+	"move": "res://assets/audio/sfx/move.wav",                         # FEETMisc_STEP-Boots on Generic Ground 2_HY_PC-002
+	"death": "res://assets/audio/sfx/death.wav",                       # FGHTImpt_MELEE-Gut Punch_HY_PC-002
+	"void": "res://assets/audio/sfx/void.wav",                         # MAGSpel_CAST-Sphere Up_HY_PC-006
+	"judgment": "res://assets/audio/sfx/judgment.wav",                 # DSGNMisc_HIT-Fleeting Hit_HY_PC-006
+	"frost": "res://assets/audio/sfx/frost.wav",                       # DSGNSynth_BUFF-Execute On Hit_HY_PC-005
+	"coin": "res://assets/audio/sfx/coin.wav",                         # DSGNTonl_USABLE-Coin Toss_HY_PC-002
+	"level_up": "res://assets/audio/sfx/level_up.wav",                 # MAGAngl_BUFF-Buff Pickup_HY_PC-005
+	"splash": "res://assets/audio/sfx/splash.wav",                     # DSGNImpt_EXPLOSION-Cruncher_HY_PC-004
+}
 var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var muted: bool = false
@@ -52,20 +67,39 @@ func play(sfx_name: String, pitch_scale: float = 1.0) -> void:
 
 
 func _build_sfx_bank() -> void:
-	_streams["click"] = _make_tone(620.0, 480.0, 0.055, "square", 0.25)
-	_streams["move"] = _make_tone(240.0, 340.0, 0.09, "triangle", 0.35)
-	_streams["slash"] = _make_noise_sweep(780.0, 180.0, 0.14, 0.4)
-	_streams["bump"] = _make_tone(150.0, 58.0, 0.16, "square", 0.55)
-	_streams["fire"] = _make_noise_sweep(520.0, 120.0, 0.24, 0.45)
-	_streams["splash"] = _make_noise_sweep(900.0, 260.0, 0.26, 0.4)
-	_streams["lightning"] = _make_noise_sweep(1600.0, 320.0, 0.20, 0.45)
-	_streams["void"] = _make_tone(320.0, 95.0, 0.28, "sine", 0.5)
-	_streams["frost"] = _make_tone(1280.0, 1760.0, 0.18, "triangle", 0.35)
-	_streams["judgment"] = _make_tone(440.0, 880.0, 0.30, "triangle", 0.5)
-	_streams["level_up"] = _make_arpeggio([440.0, 554.37, 659.25, 880.0], 0.075, 0.35)
-	_streams["coin"] = _make_arpeggio([880.0, 1318.5], 0.06, 0.30)
-	_streams["undo"] = _make_tone(420.0, 260.0, 0.08, "triangle", 0.28)
-	_streams["death"] = _make_tone(210.0, 62.0, 0.28, "saw", 0.42)
+	_streams["click"] = _make_soft_thump()
+	# Undo intentionally uses the previous procedural move sound.
+	_streams["undo"] = _make_tone(240.0, 340.0, 0.09, "triangle", 0.35)
+	for sfx_key in SFX_FILES.keys():
+		var stream := _load_sfx(str(SFX_FILES[sfx_key]))
+		if stream != null:
+			_streams[str(sfx_key)] = stream
+
+
+func _load_sfx(res_path: String) -> AudioStream:
+	if not ResourceLoader.exists(res_path):
+		push_warning("AudioManager: missing SFX file: %s" % res_path)
+		return null
+	return load(res_path) as AudioStream
+
+
+func _make_soft_thump() -> AudioStreamWAV:
+	# Audible yet quiet, warm woody tactile thump (no harsh 8-bit square beep or pop)
+	var dur := 0.068
+	var n := int(SAMPLE_RATE * dur)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var phase := 0.0
+	for i in range(n):
+		var t := float(i) / float(max(n, 1))
+		var freq := lerpf(260.0, 92.0, sqrt(t))
+		phase += TAU * freq / float(SAMPLE_RATE)
+		var attack := minf(1.0, t / 0.045)
+		var decay := exp(-t * 5.2)
+		var s := sin(phase) * 0.85 + sin(phase * 2.0) * 0.15
+		var sample := clampi(int(s * attack * decay * 0.58 * 32767.0), -32768, 32767)
+		data.encode_s16(i * 2, sample)
+	return _wrap_wav(data)
 
 
 func _make_tone(f0: float, f1: float, dur: float, wave: String, amp: float) -> AudioStreamWAV:

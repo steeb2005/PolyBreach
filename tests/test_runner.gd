@@ -201,7 +201,7 @@ func _test_economy_tech_and_relic_drop() -> void:
 	DisplacementResolver.kill_unit(s, hero, 1, ev, false, null)
 	assert_eq(s.get_tile(Vector2i(3, 4)).dropped_relic, "frost_sigil", "Dead Awakened unit drops Relic on tile")
 
-	# Melee kill auto-advance picks up the dropped Relic immediately
+	# Melee kill auto-advance moves onto dropped Relic, but must hold 1 turn to claim it
 	var killer := s.add_unit(UnitSim.create_playable(0, 0, "swordsman", Vector2i(5, 5)))
 	var victim := s.add_unit(UnitSim.create_playable(0, 1, "scout", Vector2i(6, 5)))
 	victim.hp = 1
@@ -209,8 +209,12 @@ func _test_economy_tech_and_relic_drop() -> void:
 	victim.relic_id = "ember_torch"
 	assert_true(TurnManager.standard_attack(s, killer.id, victim.pos, ev), "Swordsman kills enemy carrying Relic")
 	assert_eq(killer.pos, Vector2i(6, 5), "Swordsman auto-advanced onto defeated enemy tile")
-	assert_true(killer.is_awakened and killer.relic_id == "ember_torch", "Swordsman immediately picked up dropped Relic on kill-advance")
-	assert_eq(s.get_tile(Vector2i(6, 5)).dropped_relic, "", "Tile no longer holds the picked-up Relic")
+	assert_true(not killer.is_awakened and killer.relic_id == "", "Relic is NOT claimed immediately on kill-advance")
+	assert_eq(s.get_tile(Vector2i(6, 5)).dropped_relic, "ember_torch", "Tile keeps dropped Relic until next turn")
+	s.turn = 2
+	TurnManager.start_tribe_turn(s, 0, ev)
+	assert_true(killer.is_awakened and killer.relic_id == "ember_torch", "Swordsman claimed dropped Relic after holding 1 turn")
+	assert_eq(s.get_tile(Vector2i(6, 5)).dropped_relic, "", "Tile no longer holds the claimed Relic")
 
 
 func _test_turn6_worked_scenario() -> void:
@@ -245,17 +249,19 @@ func _test_turn6_worked_scenario() -> void:
 	assert_eq(s.get_tile(Vector2i(5, 6)).terrain, "burning_forest", "Forest ignited into Burning Forest")
 	assert_eq(CombatMath.get_terrain_defense_bonus(s, beetle_b), 1.0, "Burning Forest strips 1.5x cover down to 1.0x")
 
-	# Step 5: Warrior moves onto Ancient Armory (3, 6) and claims Kinetic Gauntlet
+	# Step 5: Warrior moves onto Ancient Armory (3, 6) — held until start of next turn
 	var mv := TurnManager.move_unit(s, warrior.id, Vector2i(3, 6), ev)
 	assert_true(mv["ok"], "Warrior moved onto Ancient Armory")
-	assert_true(TurnManager.claim_ruin_or_capture(s, warrior.id, ev), "Warrior claimed Ancient Armory")
-	assert_true(warrior.is_awakened and warrior.relic_id == "kinetic_gauntlet", "Warrior ascended with Kinetic Gauntlet")
+	assert_true(not TurnManager.claim_ruin_or_capture(s, warrior.id, ev), "Ancient Armory cannot be claimed immediately")
+	assert_true(not warrior.is_awakened and not s.get_tile(Vector2i(3, 6)).ruin_claimed, "Ruin stays unclaimed until next turn")
 
-	# Step 6: End Turn Telegraph Execution + Next Turn Fire Tick
+	# Step 6: End Turn Telegraph Execution + Start of Turn 7 (claims Armory & ticks fire)
 	TurnManager.execute_telegraphs(s, ev)
 	assert_eq(s.get_tile(Vector2i(4, 3)).building_hp, sawmill_hp_before, "Sawmill survived untouched because Beetle A was shifted!")
 
-	HazardSystem.process_turn_start_hazards(s, ev)
+	s.turn += 1
+	TurnManager.start_tribe_turn(s, 0, ev)
+	assert_true(warrior.is_awakened and warrior.relic_id == "kinetic_gauntlet", "Warrior ascended with Kinetic Gauntlet after holding 1 turn")
 	assert_eq(beetle_b.hp, 4, "Burning Forest ticked 1 Fire dmg onto Beetle B (5 -> 4)")
 
 
@@ -333,6 +339,27 @@ func _test_auto_capture_on_next_turn() -> void:
 	assert_true(desert_city.name != founded.name and not desert_city.name.begins_with("Outpost"), "Desert village gets unique desert name (got: %s)" % desert_city.name)
 	assert_true(u_sand != null, "Sand-tile capturer exists")
 
+	# 2. Leaving or dying on a Ruin/Relic before next turn prevents claiming
+	var vault_t := s.get_tile(Vector2i(6, 2))
+	vault_t.ruin = "forgotten_vault"
+	vault_t.ruin_claimed = false
+	var stars_before := s.get_tribe(0).stars
+	var runner := s.add_unit(UnitSim.create_playable(0, 0, "warrior", Vector2i(6, 2)))
+	runner.pos = Vector2i(6, 3) # Left the ruin before turn start
+	s.turn = 3
+	TurnManager.start_tribe_turn(s, 0, ev)
+	assert_true(not vault_t.ruin_claimed, "Leaving a Ruin before next turn prevents claiming it")
+	runner.pos = Vector2i(6, 2)
+	runner.alive = false # Died on the ruin before next turn
+	s.turn = 4
+	TurnManager.start_tribe_turn(s, 0, ev)
+	assert_true(not vault_t.ruin_claimed, "Dying on a Ruin before next turn prevents claiming it")
+	var survivor := s.add_unit(UnitSim.create_playable(0, 0, "warrior", Vector2i(6, 2)))
+	s.turn = 5
+	TurnManager.start_tribe_turn(s, 0, ev)
+	assert_true(vault_t.ruin_claimed and s.get_tribe(0).stars > stars_before, "Surviving on a Ruin until next turn claims its reward")
+	assert_true(survivor != null, "Ruin survivor exists")
+
 	# 1c. Enemy capturing a claimed village preserves its permanent name!
 	var orig_name := founded.name
 	var enemy_cap := s.add_unit(UnitSim.create_playable(0, 1, "warrior", Vector2i(2, 2)))
@@ -406,7 +433,6 @@ func _test_desert_resources() -> void:
 	ts.terrain = "desert"
 	ts.resource = "crop"
 	assert_eq(ts.get_resource_sprite_key(), "spice", "Desert crop uses spice sprite")
-	assert_true(not EconomySystem.can_build(s, 0, ts.pos, "firebreak_trench", false), "Firebreak blocked on unharvested desert crop")
 	assert_true(EconomySystem.can_build(s, 0, ts.pos, "farm", false), "Can build Farm on desert crop")
 	assert_true(EconomySystem.construct_building(s, 0, ts.pos, "farm", ev), "Built Farm on desert crop")
 	assert_eq(ts.building, "farm", "Farm placed on desert crop")
@@ -437,12 +463,31 @@ func _test_map_gen_and_ai_soak() -> void:
 	var sd := MapGenerator.generate_match(18, "domination", 4242, false, 3, "amber")
 	assert_eq(sd.get_tribe(0).faction_color, "amber", "Chosen amber faction assigned to Tribe 0")
 	assert_eq(sd.get_tribe(0).name, "Sunblade Sultanate", "Amber tribe named Sunblade Sultanate")
+	assert_eq(sd.get_tribe(0).get_unit_folder(), "sunblade_sultanate", "Desert units use sunblade_sultanate folder")
+	assert_true(sd.get_tribe(0).has_tech("riding"), "Sunblade Sultanate starts with riding tech")
+	assert_eq(sd.get_tribe(1).get_unit_folder(), "azure_vanguard", "Blue units use azure_vanguard folder")
+	assert_true(sd.get_tribe(1).has_tech("organization"), "Azure Vanguard starts with organization tech")
 	var sun_cap := sd.get_tribe_cities(0)[0]
 	assert_true(sun_cap.is_desert, "Sunblade Sultanate capital spawns as desert city")
 	assert_eq(sd.get_tile(sun_cap.pos).terrain, "desert", "Sunblade Sultanate capital sits on desert tile")
+	var sun_types: Array[String] = []
+	for su in sd.get_tribe_units(0):
+		sun_types.append(su.unit_type)
+	assert_true(sun_types.has("rider") and sun_types.has("scout"), "Sunblade Sultanate starts with Rider and Scout")
 	var blue_cap := sd.get_tribe_cities(1)[0]
 	assert_true(not blue_cap.is_desert, "Non-desert rival capital stays non-desert")
 	assert_eq(sd.get_tile(blue_cap.pos).terrain, "field", "Non-desert rival capital sits on field tile")
+	var blue_types: Array[String] = []
+	for bu in sd.get_tribe_units(1):
+		blue_types.append(bu.unit_type)
+	assert_true(blue_types.has("warrior") and blue_types.has("scout"), "Azure Vanguard starts with Warrior and Scout")
+	var blue_fruits := 0
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var ft := sd.get_tile(blue_cap.pos + Vector2i(dx, dy))
+			if ft != null and ft.resource == "fruit":
+				blue_fruits += 1
+	assert_true(blue_fruits >= 2, "Azure Vanguard capital ring guarantees at least 2 fruits for Level 2 (%d)" % blue_fruits)
 	assert_true(s.get_neutral_mobs().size() >= 4, "MapGenerator spawned neutral mobs")
 	var s_nomob := MapGenerator.generate_match(14, "domination", 4242, false, 2, "blue", false)
 	assert_true(not s_nomob.monsters_enabled, "No-monsters flag stored on GameState")
@@ -488,4 +533,23 @@ func _test_map_gen_and_ai_soak() -> void:
 			break
 	assert_true(s.tribes[0].score > 0 or s.tribes[1].score > 0, "25-turn AI vs AI soak test ran cleanly with active progression")
 	assert_true(ev.size() > 20, "AI soak generated rich simulation events (%d)" % ev.size())
+
+	# Burning forest damages only its own tile, does not spread to adjacent forests, and collapses to ash
+	var fs := _make_basic_state(5, 5)
+	var f_mid := fs.get_tile(Vector2i(2, 2))
+	var f_adj := fs.get_tile(Vector2i(3, 2))
+	f_mid.terrain = "burning_forest"
+	f_mid.burn_turns = 1
+	f_adj.terrain = "forest"
+	var u_burn := fs.add_unit(UnitSim.create_playable(0, 0, "warrior", Vector2i(2, 2)))
+	var u_safe := fs.add_unit(UnitSim.create_playable(0, 0, "warrior", Vector2i(3, 2)))
+	var f_ev: Array[SimEvent] = []
+	HazardSystem.process_turn_start_hazards(fs, f_ev)
+	assert_eq(f_mid.terrain, "ash", "Burning forest collapses to ash after burning out")
+	assert_eq(f_adj.terrain, "forest", "Burning forest does not spread to adjacent forest")
+	assert_eq(u_burn.hp, u_burn.max_hp - 1, "Unit standing on burning forest takes 1 fire dmg")
+	assert_eq(u_safe.hp, u_safe.max_hp, "Unit on adjacent forest takes no spread damage")
+	assert_true(GameData.get_building_def("stone_causeway").is_empty(), "stone_causeway removed")
+	assert_true(GameData.get_building_def("oil_moat").is_empty(), "oil_moat removed")
+	assert_true(GameData.get_building_def("firebreak_trench").is_empty(), "firebreak_trench removed")
 

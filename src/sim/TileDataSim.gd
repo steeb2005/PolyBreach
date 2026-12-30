@@ -12,7 +12,6 @@ var building_owner: int = -1
 var building_hp: int = 0
 var building_max_hp: int = 0
 var has_road: bool = false
-var has_causeway: bool = false
 var ruin: String = ""
 var ruin_claimed: bool = false
 var dropped_relic: String = ""
@@ -34,7 +33,6 @@ func clone() -> TileDataSim:
 	t.building_hp = building_hp
 	t.building_max_hp = building_max_hp
 	t.has_road = has_road
-	t.has_causeway = has_causeway
 	t.ruin = ruin
 	t.ruin_claimed = ruin_claimed
 	t.dropped_relic = dropped_relic

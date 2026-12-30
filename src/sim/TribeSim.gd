@@ -1,6 +1,13 @@
 class_name TribeSim
 extends RefCounted
 
+const UNIT_FOLDER_MAP := {
+	"blue": "azure_vanguard",
+	"red": "red",
+	"amber": "sunblade_sultanate",
+	"teal": "teal",
+}
+
 var id: int = 0
 var name: String = "Azure Vanguard"
 var faction_color: String = "blue" # blue, red, amber, teal
@@ -34,6 +41,14 @@ func clone() -> TribeSim:
 	t.ruins_claimed = ruins_claimed
 	t.fog = fog.duplicate()
 	return t
+
+
+static func get_unit_folder_for_color(color: String) -> String:
+	return str(UNIT_FOLDER_MAP.get(color, color))
+
+
+func get_unit_folder() -> String:
+	return get_unit_folder_for_color(faction_color)
 
 
 func has_tech(tech_id: String) -> bool:

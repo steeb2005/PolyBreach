@@ -61,21 +61,19 @@ static func can_unit_enter_tile(state: GameState, unit: UnitSim, tile: TileDataS
 		return unit.has_keyword("flying")
 	if tile.terrain in ["mountain", "desert_mountain"]:
 		return unit.is_mob or (tr != null and tr.has_tech("climbing"))
-	if tile.terrain == "water" and not tile.has_causeway:
+	if tile.terrain == "water":
 		return unit.has_keyword("flying") or (tr != null and (tr.has_tech("sailing") or tr.has_tech("fishing") and tile.building in ["port", "war_harbor"]))
 	return true
 
 
 static func _tile_move_cost(unit: UnitSim, tile: TileDataSim, tr: TribeSim, max_mp: float) -> float:
-	if tile.has_road or tile.has_causeway:
+	if tile.has_road:
 		return 0.5
 	if tile.terrain in ["forest", "desert_forest"]:
 		if unit.is_veteran and unit.veteran_trait == "fleet":
 			return 1.0
 		return maxf(1.0, max_mp) # Stops movement in Forest/Oasis unless Fleet
 	if tile.terrain in ["mountain", "desert_mountain", "desert_quicksand"]:
-		return maxf(1.0, max_mp)
-	if tile.building == "firebreak_trench" and tile.building_owner != unit.tribe_id:
 		return maxf(1.0, max_mp)
 	return 1.0
 

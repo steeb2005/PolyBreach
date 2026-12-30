@@ -51,14 +51,20 @@ func _ready() -> void:
 	b1.text = "⚔ Play Again"
 	b1.custom_minimum_size = Vector2(160, 38)
 	UiTheme.style_button(b1, UiTheme.COL_CRIMSON_DARK, UiTheme.COL_CRIMSON, UiTheme.COL_GOLD, UiTheme.COL_GOLD)
-	b1.pressed.connect(func() -> void: rematch_pressed.emit())
+	b1.pressed.connect(func() -> void:
+		AudioManager.play("click")
+		rematch_pressed.emit()
+	)
 	h.add_child(b1)
 
 	var b2 := Button.new()
 	b2.text = "Main Menu"
 	b2.custom_minimum_size = Vector2(140, 38)
 	UiTheme.style_button(b2, UiTheme.COL_PANEL_ALT, UiTheme.COL_STONE_HOVER, UiTheme.COL_CREAM, UiTheme.COL_BRASS)
-	b2.pressed.connect(func() -> void: menu_pressed.emit())
+	b2.pressed.connect(func() -> void:
+		AudioManager.play("click")
+		menu_pressed.emit()
+	)
 	h.add_child(b2)
 
 

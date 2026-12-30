@@ -261,17 +261,8 @@ static func create_debug_gallery() -> GameState:
 		bt.building_hp = 3
 		bt.building_max_hp = 3
 
-	# Row 8: Roads, Causeway, Trenches & All 6 Ruins
+	# Row 8: Road & All 6 Ruins
 	s.get_tile(Vector2i(0, 8)).has_road = true
-	var cw_t := s.get_tile(Vector2i(1, 8))
-	cw_t.terrain = "water"
-	cw_t.has_causeway = true
-	for pair in [[2, "firebreak_trench"], [3, "oil_moat"]]:
-		var ht := s.get_tile(Vector2i(pair[0], 8))
-		ht.building = pair[1]
-		ht.building_owner = 0
-		ht.building_hp = 2
-		ht.building_max_hp = 2
 
 	var ruin_ids := ["ancient_armory", "elemental_brazier", "forgotten_vault", "scholars_obelisk", "abandoned_foundry", "watchmans_spire"]
 	for i in range(ruin_ids.size()):

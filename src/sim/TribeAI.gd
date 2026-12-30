@@ -68,12 +68,17 @@ static func run_tribe_unit_step(state: GameState, tribe_id: int, unit_id: int, e
 	if u == null or not u.alive or u.tribe_id != tribe_id:
 		return
 
-	# Claim Ruin or capture Village/City if standing on one
-	if TurnManager.claim_ruin_or_capture(state, u.id, events):
-		return
+	# Hold position if waiting to auto-capture a Village/City or auto-claim a Ruin/Relic next turn
+	var cur_tile := state.get_tile(u.pos)
+	var cur_city := state.get_city_at(u.pos)
+	var holding_site := (cur_city != null and cur_city.owner_tribe_id != tribe_id) or (cur_tile != null and (
+		(cur_tile.is_village and cur_city == null)
+		or (cur_tile.ruin != "" and not cur_tile.ruin_claimed)
+		or (cur_tile.dropped_relic != "" and (cur_tile.ruin == "" or cur_tile.ruin_claimed))
+	))
 
 	# Try moving toward high-value objective (enemy city, village, ruin, relic, or enemy unit)
-	if u.can_move():
+	if not holding_site and u.can_move():
 		var goal := _find_strategic_goal(state, u)
 		if goal != Vector2i(-1, -1):
 			var reachable := MovementResolver.get_reachable_tiles(state, u)
@@ -90,8 +95,6 @@ static func run_tribe_unit_step(state: GameState, tribe_id: int, unit_id: int, e
 			if best_p != u.pos:
 				TurnManager.move_unit(state, u.id, best_p, events)
 				if not u.alive:
-					return
-				if TurnManager.claim_ruin_or_capture(state, u.id, events):
 					return
 
 	# Use Relic/Awakened ability if a strong target is available

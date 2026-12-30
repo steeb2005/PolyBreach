@@ -39,7 +39,6 @@ var village_entered_turn: int = -1
 
 var stunned: bool = false
 var frozen: bool = false
-var oil_soaked: bool = false
 var facing_back: bool = false
 var facing_dir: int = 1 # 0=SW (Front-Left), 1=SE (Front-Right), 2=NW (Back-Left), 3=NE (Back-Right)
 var home_city_id: int = -1
@@ -84,7 +83,6 @@ func clone() -> UnitSim:
 	u.village_entered_turn = village_entered_turn
 	u.stunned = stunned
 	u.frozen = frozen
-	u.oil_soaked = oil_soaked
 	u.facing_back = facing_back
 	u.facing_dir = facing_dir
 	u.home_city_id = home_city_id

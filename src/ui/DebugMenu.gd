@@ -61,7 +61,10 @@ func _ready() -> void:
 	var close_btn := Button.new()
 	close_btn.text = "X"
 	UiTheme.style_button(close_btn, Color("5c2b35"), Color("803a48"))
-	close_btn.pressed.connect(func() -> void: visible = false)
+	close_btn.pressed.connect(func() -> void:
+		AudioManager.play("click")
+		visible = false
+	)
 	header.add_child(close_btn)
 
 	_cell_lbl = Label.new()
@@ -81,6 +84,7 @@ func _ready() -> void:
 	_build_city_tab()
 	_build_map_tab()
 	_build_preview_tab()
+	_build_sounds_tab()
 
 
 func bind_context(state: GameState, selected_cell: Vector2i, board_view: BoardView) -> void:
@@ -363,10 +367,10 @@ func _rebuild_preview_gallery() -> void:
 	var items: Array[Dictionary] = []
 
 	if cat.begins_with("Playable Units"):
-		var fcol := "blue"
-		if "Red" in cat: fcol = "red"
-		elif "Amber" in cat: fcol = "amber"
-		elif "Teal" in cat: fcol = "teal"
+		var fcol := TribeSim.get_unit_folder_for_color("blue")
+		if "Red" in cat: fcol = TribeSim.get_unit_folder_for_color("red")
+		elif "Amber" in cat: fcol = TribeSim.get_unit_folder_for_color("amber")
+		elif "Teal" in cat: fcol = TribeSim.get_unit_folder_for_color("teal")
 		for uid in ["warrior", "scout", "rider", "archer", "defender", "swordsman", "mortar", "mystic", "titan"]:
 			items.append({ "label": uid.capitalize(), "path": "res://assets/sprites/units/%s/%s_front.png" % [fcol, uid] })
 	elif cat == "Fantasy Monsters":
@@ -377,7 +381,7 @@ func _rebuild_preview_gallery() -> void:
 			var lbl: String = t.replace("_0", "").replace("_", " ").capitalize()
 			items.append({ "label": lbl, "path": "res://assets/sprites/tiles/%s.png" % t })
 	elif cat == "Cities & Buildings":
-		for s in ["village", "city_l1", "city_l2", "city_l3", "city_l4", "city_l5", "city_l3_walled", "city_l4_walled", "city_l5_walled", "desert_city_l1", "desert_city_l2", "desert_city_l3", "desert_city_l4", "desert_city_l5", "desert_city_l3_walled", "desert_city_l4_walled", "desert_city_l5_walled", "lumber_hut", "sawmill", "farm", "windmill", "mine", "forge", "port", "war_harbor", "market", "grand_exchange", "watchpost", "overwatch_tower", "reliquary", "grand_shrine", "stone_causeway", "firebreak_trench", "oil_moat"]:
+		for s in ["village", "city_l1", "city_l2", "city_l3", "city_l4", "city_l5", "city_l3_walled", "city_l4_walled", "city_l5_walled", "desert_city_l1", "desert_city_l2", "desert_city_l3", "desert_city_l4", "desert_city_l5", "desert_city_l3_walled", "desert_city_l4_walled", "desert_city_l5_walled", "lumber_hut", "sawmill", "farm", "windmill", "mine", "forge", "port", "war_harbor", "market", "grand_exchange", "watchpost", "overwatch_tower", "reliquary", "grand_shrine"]:
 			items.append({ "label": s.replace("_", " ").capitalize(), "path": "res://assets/sprites/structures/%s.png" % s })
 	elif cat == "Ruins & Relics":
 		for r in ["ancient_armory_ember_torch", "ancient_armory_frost_sigil", "ancient_armory_judgment_crest", "ancient_armory_kinetic_gauntlet", "ancient_armory_skirmishers_sigil", "ancient_armory_storm_conduit", "ancient_armory_void_singularity", "elemental_brazier", "forgotten_vault", "scholars_obelisk", "abandoned_foundry", "watchmans_spire"]:
@@ -771,9 +775,6 @@ func _on_place_building() -> void:
 	var bid := str(_building_opt.get_selected_metadata())
 	if bid == "road":
 		t.has_road = true
-	elif bid == "stone_causeway":
-		t.has_road = true
-		t.has_causeway = true
 	else:
 		t.building = bid
 		t.building_owner = _state.active_tribe_id if bid != "" else -1
@@ -873,6 +874,74 @@ func _on_spawn_full_diorama() -> void:
 	_emit("Spawned Full Asset Diorama across rows 0, 2, 4, 6, 8!")
 
 
+# ---------------- TAB 6: SOUND FX TESTER ----------------
+func _build_sounds_tab() -> void:
+	var box := _make_tab_scroll("Sounds")
+	_lbl(box, "ALL GAME SOUND EFFECTS (15)", UiTheme.COL_GOLD)
+
+	var hint := Label.new()
+	hint.text = "Click Play to preview each SFX alone (no extra click thump)."
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD
+	hint.add_theme_color_override("font_color", UiTheme.COL_MUTED)
+	hint.add_theme_font_size_override("font_size", 10)
+	box.add_child(hint)
+
+	var sound_entries: Array[Dictionary] = [
+		{ "id": "click", "name": "Click (Soft Thump)", "trigger": "Clicking map tiles, UI buttons, menu items, Grimoire nodes/cards, End Turn, and Pause Menu controls." },
+		{ "id": "move", "name": "Move", "trigger": "Player, rival AI units, or visible enemy mobs moving to a tile." },
+		{ "id": "slash", "name": "Slash / Arrow", "trigger": "Melee standard attacks, firing Arrows, and Overwatch Tower pings." },
+		{ "id": "bump", "name": "Push / Cannon (Bump)", "trigger": "Push collisions (Bump), Mortar cannonball launch, and Ram/Kinetic VFX." },
+		{ "id": "kinetic_gauntlet", "name": "Kinetic Gauntlet", "trigger": "Casting the Kinetic Gauntlet Relic punch." },
+		{ "id": "fire", "name": "Burn / Fire", "trigger": "Igniting tiles/Forests, Ember Torch, Ember Arrow, and Flame Imp death blast." },
+		{ "id": "splash", "name": "Water / Splash", "trigger": "Unit drowned in Water or after Ice shatters beneath it." },
+		{ "id": "lightning", "name": "Electric Hit (Lightning)", "trigger": "Casting Storm Conduit primary sky-bolt strike." },
+		{ "id": "void", "name": "Void", "trigger": "Void Singularity pull cast or unit erased by Void / Mirage Sinkhole." },
+		{ "id": "frost", "name": "Frost", "trigger": "Casting Frost Sigil to freeze a unit or water tile." },
+		{ "id": "judgment", "name": "Judgment", "trigger": "Casting Judgment Crest / Judgment Drop sky beam." },
+		{ "id": "level_up", "name": "Level Up / Milestone", "trigger": "Researching Tech, City level-up choices, Veteran promotion, Relic pickup, or Ruin claim." },
+		{ "id": "coin", "name": "Coin / Economy", "trigger": "Harvesting resources, constructing buildings, clearing/growing forest, training units, or buying upgrades." },
+		{ "id": "undo", "name": "Undo", "trigger": "Clicking Undo [Z] to revert the last non-discovery move (uses former procedural move sound)." },
+		{ "id": "death", "name": "Death", "trigger": "Any unit or neutral monster is defeated (UNIT_DIE event)." },
+	]
+
+	for entry: Dictionary in sound_entries:
+		var sid := str(entry["id"])
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", UiTheme.plaque_box(Color("120e1a"), UiTheme.COL_BRASS_DARK))
+		box.add_child(card)
+
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 3)
+		card.add_child(cv)
+
+		var top_r := HBoxContainer.new()
+		top_r.add_theme_constant_override("separation", 8)
+		cv.add_child(top_r)
+
+		var name_lbl := Label.new()
+		name_lbl.text = "%s  (%s)" % [str(entry["name"]), sid]
+		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UiTheme.style_section_header(name_lbl, 11, UiTheme.COL_GOLD)
+		top_r.add_child(name_lbl)
+
+		var play_btn := Button.new()
+		play_btn.text = "▶ Play"
+		play_btn.custom_minimum_size = Vector2(74, 24)
+		UiTheme.style_button(play_btn, Color("264a38"), Color("34664d"), UiTheme.COL_CREAM, UiTheme.COL_GREEN)
+		play_btn.add_theme_font_size_override("font_size", 10)
+		play_btn.pressed.connect(func() -> void:
+			AudioManager.play(sid)
+		)
+		top_r.add_child(play_btn)
+
+		var desc_lbl := Label.new()
+		desc_lbl.text = "Trigger: " + str(entry["trigger"])
+		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
+		desc_lbl.add_theme_color_override("font_color", UiTheme.COL_CREAM)
+		desc_lbl.add_theme_font_size_override("font_size", 10)
+		cv.add_child(desc_lbl)
+
+
 # ---------------- UI HELPERS ----------------
 func _make_tab_scroll(tab_name: String) -> VBoxContainer:
 	var scroll := ScrollContainer.new()
@@ -903,7 +972,10 @@ func _btn(parent: Node, txt: String, col: Color, cb: Callable) -> Button:
 	b.text = txt
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UiTheme.style_button(b, col, col.lightened(0.18))
-	b.pressed.connect(cb)
+	b.pressed.connect(func() -> void:
+		AudioManager.play("click")
+		cb.call()
+	)
 	parent.add_child(b)
 	return b
 

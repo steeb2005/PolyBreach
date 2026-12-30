@@ -587,14 +587,12 @@ func _on_panel_action(action: String, payload: Dictionary) -> void:
 			selected_unit_id = uid
 			armed_target_cell = Vector2i(-1, -1)
 			action_mode = "normal" if action_mode == "attack" else "attack"
-			AudioManager.play("click")
 			board_refresh = "none"
 		"toggle_ability":
 			var uid := int(payload.get("unit_id", -1))
 			selected_unit_id = uid
 			armed_target_cell = Vector2i(-1, -1)
 			action_mode = "normal" if action_mode == "ability" else "ability"
-			AudioManager.play("click")
 			board_refresh = "none"
 		"claim":
 			if TurnManager.claim_ruin_or_capture(state, int(payload["unit_id"]), ev):
@@ -737,6 +735,7 @@ func _update_speed_btn_text() -> void:
 func _on_end_turn() -> void:
 	if state == null or victory_modal.visible or _turn_playing:
 		return
+	AudioManager.play("click")
 	# Resolve any pending city level modals first
 	for c in state.get_tribe_cities(state.active_tribe_id):
 		if not c.pending_level_ups.is_empty():
@@ -982,9 +981,13 @@ func _play_step_events(events: Array[SimEvent], is_telegraph: bool = false) -> f
 	_handle_sim_events(events)
 	if spd != "instant":
 		var slide_dur := float(timings["slide"])
+		var played_move_sfx := false
 		for ev in events:
 			if ev.type == "MOVE" and ev.tag != "advance" and ev.unit_id > 0:
 				board_view.trigger_walk_anim(ev.unit_id, ev.from_pos, ev.to_pos, slide_dur)
+				if not played_move_sfx and ev.tag in ["", "mob_move", "skirmisher_dash"]:
+					AudioManager.play("move")
+					played_move_sfx = true
 
 	# Lightweight board-only refresh during AI/mob playback (skip destroying/rebuilding HUD docks!)
 	if is_telegraph or _events_need_static_board_redraw(events):

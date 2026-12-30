@@ -76,22 +76,7 @@
     "road": {
       "id": "road", "name": "Road", "cost": 3, "tech": "roads",
       "terrains": ["field", "desert", "forest"], "pop": 0, "fireproof": false, "solid_bumper": false,
-      "upgrades_to": "stone_causeway", "desc": "Connects cities (+1 Star/turn) & boosts movement."
-    },
-    "stone_causeway": {
-      "id": "stone_causeway", "name": "Stone Causeway", "cost": 6, "tech": "chivalry",
-      "terrains": ["field", "desert", "forest", "water", "ice"], "pop": 0, "fireproof": true, "solid_bumper": false,
-      "upgrades_to": "", "desc": "Fireproof & uncrackable road/bridge."
-    },
-    "firebreak_trench": {
-      "id": "firebreak_trench", "name": "Firebreak Trench", "cost": 2, "tech": "farming",
-      "terrains": ["field", "desert", "ash"], "pop": 0, "fireproof": true, "solid_bumper": false,
-      "upgrades_to": "oil_moat", "desc": "Halts spreading Forest fires; pushed foes take +1 stumble dmg."
-    },
-    "oil_moat": {
-      "id": "oil_moat", "name": "Oil Moat", "cost": 5, "tech": "construction",
-      "terrains": ["field", "desert", "ash"], "pop": 0, "fireproof": false, "solid_bumper": false,
-      "upgrades_to": "", "desc": "Pushing a Burning unit in deals +2 Blaze damage."
+      "upgrades_to": "", "desc": "Connects cities (+1 Star/turn) & boosts movement."
     }
   }
 }

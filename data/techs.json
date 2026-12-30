@@ -20,8 +20,8 @@
     "mathematics": { "id": "mathematics", "name": "Mathematics", "branch": "hunting", "tier": 3, "prereq": "forestry", "desc": "Unlock Mortar & Fireproof Sawmill." },
 
     "organization": { "id": "organization", "name": "Organization", "branch": "organization", "tier": 1, "prereq": "", "desc": "Harvest Fruit & spot fertile Crops." },
-    "farming": { "id": "farming", "name": "Farming", "branch": "organization", "tier": 2, "prereq": "organization", "desc": "Build Farms (+2 Pop) & Firebreak Trenches." },
-    "construction": { "id": "construction", "name": "Construction", "branch": "organization", "tier": 3, "prereq": "farming", "desc": "Build Windmills, Oil Moats & Burn Forest." },
+    "farming": { "id": "farming", "name": "Farming", "branch": "organization", "tier": 2, "prereq": "organization", "desc": "Build Farms (+2 Pop) on Crop tiles." },
+    "construction": { "id": "construction", "name": "Construction", "branch": "organization", "tier": 3, "prereq": "farming", "desc": "Build Windmills & Burn Forest." },
     "strategy": { "id": "strategy", "name": "Strategy", "branch": "organization", "tier": 2, "prereq": "organization", "desc": "Unlock Defender & Shield Brace." },
     "diplomacy": { "id": "diplomacy", "name": "Diplomacy", "branch": "organization", "tier": 3, "prereq": "strategy", "desc": "Unlock Reliquary & Grand Shrine." },
 
@@ -29,6 +29,6 @@
     "roads": { "id": "roads", "name": "Roads", "branch": "riding", "tier": 2, "prereq": "riding", "desc": "Build Roads & Bridges (Trade links +1 Star/city)." },
     "trade": { "id": "trade", "name": "Trade", "branch": "riding", "tier": 3, "prereq": "roads", "desc": "Build Markets & Grand Exchange (-2 Star Relic upgrades)." },
     "free_spirit": { "id": "free_spirit", "name": "Free Spirit", "branch": "riding", "tier": 2, "prereq": "riding", "desc": "Disband units for Stars & unlock Overwatch Tower." },
-    "chivalry": { "id": "chivalry", "name": "Chivalry", "branch": "riding", "tier": 3, "prereq": "free_spirit", "desc": "Build Stone Causeways & Destroy hostile tiles." }
+    "chivalry": { "id": "chivalry", "name": "Chivalry", "branch": "riding", "tier": 3, "prereq": "free_spirit", "desc": "Destroy hostile tiles & unlock mounted mastery." }
   }
 }

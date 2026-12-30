@@ -158,7 +158,7 @@ static func get_building_cost(state: GameState, pos: Vector2i, building_id: Stri
 		return 999
 	var cost := int(bdef.get("cost", 5))
 	var t := state.get_tile(pos)
-	if t != null and t.terrain == "ash" and building_id != "firebreak_trench":
+	if t != null and t.terrain == "ash":
 		cost += 1 # Ash penalty (+1 Star)
 	return cost
 
@@ -183,17 +183,12 @@ static func can_build(state: GameState, tribe_id: int, pos: Vector2i, building_i
 		if str(cur_def.get("upgrades_to", "")) != building_id:
 			return false
 	else:
-		if building_id in ["road", "stone_causeway"]:
-			if building_id == "road" and t.has_road:
-				return false
-			if building_id == "stone_causeway" and t.has_causeway:
-				return false
+		if building_id == "road" and t.has_road:
+			return false
 		var allowed: Array = bdef.get("terrains", [])
 		if not allowed.has(t.terrain):
 			return false
 		if not building_matches_resource(bdef, t.resource):
-			return false
-		if building_id in ["firebreak_trench", "oil_moat"] and t.resource == "crop":
 			return false
 
 	if check_cost:
@@ -214,12 +209,6 @@ static func construct_building(state: GameState, tribe_id: int, pos: Vector2i, b
 		t.has_road = true
 		update_trade_connections(state, tribe_id, events)
 		events.append(SimEvent.make("BUILD", pos, pos, cost, building_id, "Built Road"))
-		return true
-	elif building_id == "stone_causeway":
-		t.has_road = true
-		t.has_causeway = true
-		update_trade_connections(state, tribe_id, events)
-		events.append(SimEvent.make("BUILD", pos, pos, cost, building_id, "Stone Causeway"))
 		return true
 
 	t.building = building_id
@@ -448,7 +437,7 @@ static func update_trade_connections(state: GameState, tribe_id: int, events: Ar
 	if capital == null:
 		return
 
-	# BFS from capital across Roads, Causeways, Ports, and owned Cities
+	# BFS from capital across Roads, Ports, and owned Cities
 	var visited := { capital.pos: true }
 	var queue: Array[Vector2i] = [capital.pos]
 	while queue.size() > 0:
@@ -459,7 +448,7 @@ static func update_trade_connections(state: GameState, tribe_id: int, events: Ar
 				continue
 			var nt := state.get_tile(np)
 			var nc := state.get_city_at(np)
-			var linkable := nt.has_road or nt.has_causeway or nt.building in ["port", "war_harbor"] or (nc != null and nc.owner_tribe_id == tribe_id)
+			var linkable := nt.has_road or nt.building in ["port", "war_harbor"] or (nc != null and nc.owner_tribe_id == tribe_id)
 			if linkable:
 				visited[np] = true
 				queue.append(np)

@@ -74,7 +74,7 @@ func _build_unit_section(state: GameState, u: UnitSim, tile: TileDataSim, city: 
 		ppath = "res://assets/sprites/mobs/%s.png" % u.unit_type
 	else:
 		var utr := state.get_tribe(u.tribe_id)
-		var fcol := utr.faction_color if utr != null else "blue"
+		var fcol := utr.get_unit_folder() if utr != null else TribeSim.get_unit_folder_for_color("blue")
 		ppath = "res://assets/sprites/units/%s/%s_front.png" % [fcol, u.unit_type]
 	if ResourceLoader.exists(ppath):
 		portrait.texture = load(ppath) as Texture2D
@@ -229,12 +229,18 @@ func _build_unit_section(state: GameState, u: UnitSim, tile: TileDataSim, city: 
 		UiTheme.style_section_header(cl, 11, b_col)
 		cap_box.add_child(cl)
 
-	# Claim Ruin (remains manual)
-	if tile.ruin != "" and not tile.ruin_claimed:
-		var claim_disabled := u.acted_this_turn or u.frozen or u.stunned
-		_add_button_to(_content, "★ Claim Ruin", Color("5c4318"), claim_disabled, func() -> void:
-			action_requested.emit("claim", { "unit_id": u.id })
-		, UiTheme.COL_GOLD)
+	# Claim Ruin / Dropped Relic (hold 1 turn)
+	var on_unclaimed_ruin := tile.ruin != "" and not tile.ruin_claimed
+	var on_dropped_relic := tile.dropped_relic != "" and (tile.ruin == "" or tile.ruin_claimed)
+	if on_unclaimed_ruin or on_dropped_relic:
+		var clm_box := PanelContainer.new()
+		clm_box.add_theme_stylebox_override("panel", UiTheme.plaque_box(Color("3b2c12"), UiTheme.COL_GOLD))
+		_content.add_child(clm_box)
+		var rl := Label.new()
+		rl.text = "★ Claiming %s — Survive until next turn" % ("Ruin" if on_unclaimed_ruin else "Relic")
+		rl.autowrap_mode = TextServer.AUTOWRAP_WORD
+		UiTheme.style_section_header(rl, 11, UiTheme.COL_GOLD)
+		clm_box.add_child(rl)
 
 	# Heal / Recover
 	if not u.moved_this_turn and not u.acted_this_turn and (u.hp < u.max_hp or u.has_keyword("heal_others")):
@@ -403,8 +409,7 @@ func _build_tile_section(state: GameState, tile: TileDataSim, tr: TribeSim) -> v
 
 	var details: Array[String] = []
 	if tile.resource != "": details.append("• Resource: %s" % tile.resource.capitalize())
-	if tile.has_causeway: details.append("• Stone Causeway (fireproof road)")
-	elif tile.has_road: details.append("• Road (faster move & trade link)")
+	if tile.has_road: details.append("• Road (faster move & trade link)")
 	if tile.building != "":
 		var bdef := GameData.get_building_def(tile.building)
 		details.append("• Structure: %s (%d/%d HP)" % [bdef.get("name", tile.building), tile.building_hp, tile.building_max_hp])
@@ -413,7 +418,7 @@ func _build_tile_section(state: GameState, tile: TileDataSim, tr: TribeSim) -> v
 		details.append("• Ruin: %s — %s" % [rdef.get("name", tile.ruin), rdef.get("desc", "")])
 	if tile.dropped_relic != "" and (tile.ruin == "" or tile.ruin_claimed):
 		var rld := GameData.get_relic_def(tile.dropped_relic)
-		details.append("• Dropped Relic: %s (step on tile to claim)" % rld.get("name", tile.dropped_relic))
+		details.append("• Dropped Relic: %s (hold tile 1t to claim)" % rld.get("name", tile.dropped_relic))
 	if tile.is_burning(): details.append("• 🔥 BURNING (%d turns — 1 Fire dmg)" % tile.burn_turns)
 	if tile.has_smoke(): details.append("• ☁ SMOKE (%d turns — cancels telegraphs)" % tile.smoke_turns)
 	if tile.terrain == "ash": details.append("• Scorched Ash (+1★ build cost)")
@@ -527,6 +532,9 @@ func _add_button_to(parent: Node, txt: String, col: Color, disabled: bool, cb: C
 	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UiTheme.style_button(b, col, col.lightened(0.18), UiTheme.COL_CREAM, border)
-	b.pressed.connect(cb)
+	b.pressed.connect(func() -> void:
+		AudioManager.play("click")
+		cb.call()
+	)
 	parent.add_child(b)
 	return b

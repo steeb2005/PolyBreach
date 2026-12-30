@@ -726,11 +726,7 @@ func _draw_diag_top(s: int) -> void:
 		if _threatened_cells.has(cell):
 			_draw_itb_hazard_stripes(canvas, cell)
 
-		if tile.has_causeway:
-			var rt := _get_tex("structures/stone_causeway.png")
-			if rt != null:
-				canvas.draw_texture_rect(rt, Rect2(origin, tile_sz), false)
-		elif tile.has_road:
+		if tile.has_road:
 			_draw_auto_road(canvas, cell, _cached_city_by_pos)
 
 		var city: CitySim = _cached_city_by_pos.get(cell, null)
@@ -1147,7 +1143,7 @@ func _get_unit_draw_info(u: UnitSim) -> Dictionary:
 			}
 	else:
 		var tr := state.get_tribe(u.tribe_id)
-		var fcol := tr.faction_color if tr != null else "blue"
+		var fcol := tr.get_unit_folder() if tr != null else TribeSim.get_unit_folder_for_color("blue")
 		var ship_type := _get_watercraft_type(u, tr, active_anim)
 		if ship_type != "":
 			var ship_tex := _get_tex("units/ships/%s_4dir.png" % ship_type)
@@ -1219,7 +1215,7 @@ func _get_watercraft_type(u: UnitSim, tr: TribeSim, active_anim: Dictionary) -> 
 	if not active_anim.is_empty() and str(active_anim.get("kind", "")) == "walk_slide":
 		check_pos = active_anim.get("to", u.pos)
 	var tile := state.get_tile(check_pos)
-	if tile == null or tile.terrain != "water" or tile.has_causeway:
+	if tile == null or tile.terrain != "water":
 		return ""
 	if tr != null:
 		if tr.has_tech("navigation"):
@@ -1343,7 +1339,7 @@ func _is_road_connectable(cell: Vector2i, city_by_pos: Dictionary) -> bool:
 	var nt := state.get_tile(cell)
 	if nt == null:
 		return false
-	return nt.has_road or nt.has_causeway or nt.is_village or city_by_pos.has(cell) or nt.building in ["port", "war_harbor"]
+	return nt.has_road or nt.is_village or city_by_pos.has(cell) or nt.building in ["port", "war_harbor"]
 
 
 func _draw_auto_road(canvas: Node2D, cell: Vector2i, city_by_pos: Dictionary) -> void:

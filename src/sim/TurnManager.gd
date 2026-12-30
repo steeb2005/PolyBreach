@@ -111,11 +111,6 @@ static func move_unit(state: GameState, unit_id: int, target_pos: Vector2i, even
 	if not u.alive:
 		return { "ok": true, "discovered": true }
 
-	# Dropped Relic pickup on step (only if not sealed inside an unclaimed Ruin)
-	if tile.dropped_relic != "" and (tile.ruin == "" or tile.ruin_claimed):
-		if _pickup_relic(state, u, tile, events):
-			discovered = true
-
 	# Overwatch tower check
 	var pre_hp := u.hp
 	DisplacementResolver.trigger_overwatch_towers(state, u, events)
@@ -180,8 +175,6 @@ static func standard_attack(state: GameState, attacker_id: int, target_pos: Vect
 				atk_u.village_entered_turn = state.turn if (t.is_village and state.get_city_at(target_pos) == null) else -1
 				events.append(SimEvent.make("MOVE", old, target_pos, 1, "advance", "", atk_u.id))
 				state.reveal_fog(atk_u.tribe_id, atk_u.pos, state.get_effective_vision(atk_u))
-				if t.dropped_relic != "" and (t.ruin == "" or t.ruin_claimed):
-					_pickup_relic(state, atk_u, t, events)
 	elif retal > 0:
 		if atk_u.armor > 0:
 			atk_u.armor = maxi(0, atk_u.armor - 1)
@@ -235,79 +228,77 @@ static func _auto_capture_held_sites(state: GameState, tribe_id: int, events: Ar
 				var old_tr := state.get_tribe(old_owner)
 				if old_tr != null:
 					old_tr.eliminated = true
+		elif tile.ruin != "" and not tile.ruin_claimed:
+			_claim_ruin_for_unit(state, u, tr, tile, events)
+		elif tile.dropped_relic != "" and (tile.ruin == "" or tile.ruin_claimed):
+			_pickup_relic(state, u, tile, events)
 
 
-static func claim_ruin_or_capture(state: GameState, unit_id: int, events: Array[SimEvent]) -> bool:
-	var u := state.get_unit_by_id(unit_id)
-	if u == null or u.acted_this_turn or u.frozen or u.stunned:
-		return false
-	var tr := state.get_tribe(u.tribe_id)
-	var tile := state.get_tile(u.pos)
-	if tr == null or tile == null:
-		return false
-
-	# Neutral Villages & enemy Cities auto-capture at the start of the holder's next turn.
-	# Claim Ruin remains manual (1 action).
-	if tile.ruin != "" and not tile.ruin_claimed:
-		var ruin_id := tile.ruin
-		tile.ruin_claimed = true
-		tr.ruins_claimed += 1
-		tr.score += 150
-		u.ruins_or_captures += 1
-		u.acted_this_turn = true
-
-		match ruin_id:
-			"ancient_armory":
-				var all_relics := GameData.get_all_relic_ids()
-				var chosen := tile.dropped_relic if tile.dropped_relic != "" else all_relics[state.next_rand_int(all_relics.size())]
-				tile.dropped_relic = ""
-				if not u.is_awakened and state.get_tribe_awakened_count(tr.id) >= tr.awakening_cap:
-					tile.dropped_relic = chosen
-					events.append(SimEvent.make("RUIN_CLAIM", u.pos, u.pos, 0, chosen, "Armory dropped Relic (Cap Full)", u.id))
-				else:
-					var old_r := u.relic_id
-					u.is_awakened = true
-					u.relic_id = chosen
-					if old_r != "":
-						tile.dropped_relic = old_r
-					var rdef := GameData.get_relic_def(chosen)
-					events.append(SimEvent.make("RUIN_CLAIM", u.pos, u.pos, 0, chosen, "Claimed %s!" % rdef.get("name", chosen), u.id))
-			"elemental_brazier":
-				u.fireproof = true
-				u.is_awakened = true
-				var udef := GameData.get_unit_def(u.unit_type)
-				var ups: Dictionary = udef.get("upgrades", {})
-				if ups.has("a"):
-					var uid_a := str(ups["a"].get("id", ""))
-					if not u.has_upgrade(uid_a):
-						u.upgrades.append(uid_a)
-				events.append(SimEvent.make("RUIN_CLAIM", u.pos, u.pos, 0, "brazier", "Fireproof + Free Upgrade!", u.id))
-			"forgotten_vault":
-				var bonus := 12 if tile.owner_city_id == -1 else 10
-				tr.stars += bonus
-				events.append(SimEvent.make("RUIN_CLAIM", u.pos, u.pos, bonus, "stars", "Vault: +%d Stars!" % bonus, u.id))
-			"scholars_obelisk":
-				var granted := _grant_lowest_free_tech(state, tr.id)
-				events.append(SimEvent.make("RUIN_CLAIM", u.pos, u.pos, 0, granted, "Free Tech: %s!" % granted.capitalize(), u.id))
-			"abandoned_foundry":
-				u.promote_veteran()
-				u.special_dmg_bonus += 1
-				events.append(SimEvent.make("RUIN_CLAIM", u.pos, u.pos, 1, "foundry", "Veteran +1 Special Dmg!", u.id))
-			"watchmans_spire":
-				state.reveal_fog(tr.id, u.pos, 6)
-				# Reveal every unvisited Ancient Armory
-				for y in range(state.height):
-					for x in range(state.width):
-						var rt := state.get_tile(Vector2i(x, y))
-						if rt.ruin == "ancient_armory" and not rt.ruin_claimed:
-							state.reveal_fog(tr.id, rt.pos, 1)
-				events.append(SimEvent.make("RUIN_CLAIM", u.pos, u.pos, 0, "spire", "Map & Armories Revealed!", u.id))
-
-		if u.check_veteran_promotion():
-			events.append(SimEvent.make("VETERAN_UP", u.pos, u.pos, 5, "veteran", "VETERAN! +5 HP", u.id))
-		return true
-
+static func claim_ruin_or_capture(_state: GameState, _unit_id: int, _events: Array[SimEvent]) -> bool:
+	# Neutral Villages, enemy Cities, Ruins, and dropped Relics all auto-claim
+	# at the start of the holding unit's next turn (must survive on tile 1 turn).
 	return false
+
+
+static func _claim_ruin_for_unit(state: GameState, u: UnitSim, tr: TribeSim, tile: TileDataSim, events: Array[SimEvent]) -> bool:
+	if tile.ruin == "" or tile.ruin_claimed:
+		return false
+	var ruin_id := tile.ruin
+	tile.ruin_claimed = true
+	tr.ruins_claimed += 1
+	tr.score += 150
+	u.ruins_or_captures += 1
+
+	match ruin_id:
+		"ancient_armory":
+			var all_relics := GameData.get_all_relic_ids()
+			var chosen := tile.dropped_relic if tile.dropped_relic != "" else all_relics[state.next_rand_int(all_relics.size())]
+			tile.dropped_relic = ""
+			if not u.is_awakened and state.get_tribe_awakened_count(tr.id) >= tr.awakening_cap:
+				tile.dropped_relic = chosen
+				events.append(SimEvent.make("RUIN_CLAIM", u.pos, u.pos, 0, chosen, "Armory dropped Relic (Cap Full)", u.id))
+			else:
+				var old_r := u.relic_id
+				u.is_awakened = true
+				u.relic_id = chosen
+				if old_r != "":
+					tile.dropped_relic = old_r
+				var rdef := GameData.get_relic_def(chosen)
+				events.append(SimEvent.make("RUIN_CLAIM", u.pos, u.pos, 0, chosen, "Claimed %s!" % rdef.get("name", chosen), u.id))
+		"elemental_brazier":
+			u.fireproof = true
+			u.is_awakened = true
+			var udef := GameData.get_unit_def(u.unit_type)
+			var ups: Dictionary = udef.get("upgrades", {})
+			if ups.has("a"):
+				var uid_a := str(ups["a"].get("id", ""))
+				if not u.has_upgrade(uid_a):
+					u.upgrades.append(uid_a)
+			events.append(SimEvent.make("RUIN_CLAIM", u.pos, u.pos, 0, "brazier", "Fireproof + Free Upgrade!", u.id))
+		"forgotten_vault":
+			var bonus := 12 if tile.owner_city_id == -1 else 10
+			tr.stars += bonus
+			events.append(SimEvent.make("RUIN_CLAIM", u.pos, u.pos, bonus, "stars", "Vault: +%d Stars!" % bonus, u.id))
+		"scholars_obelisk":
+			var granted := _grant_lowest_free_tech(state, tr.id)
+			events.append(SimEvent.make("RUIN_CLAIM", u.pos, u.pos, 0, granted, "Free Tech: %s!" % granted.capitalize(), u.id))
+		"abandoned_foundry":
+			u.promote_veteran()
+			u.special_dmg_bonus += 1
+			events.append(SimEvent.make("RUIN_CLAIM", u.pos, u.pos, 1, "foundry", "Veteran +1 Special Dmg!", u.id))
+		"watchmans_spire":
+			state.reveal_fog(tr.id, u.pos, 6)
+			# Reveal every unvisited Ancient Armory
+			for y in range(state.height):
+				for x in range(state.width):
+					var rt := state.get_tile(Vector2i(x, y))
+					if rt.ruin == "ancient_armory" and not rt.ruin_claimed:
+						state.reveal_fog(tr.id, rt.pos, 1)
+			events.append(SimEvent.make("RUIN_CLAIM", u.pos, u.pos, 0, "spire", "Map & Armories Revealed!", u.id))
+
+	if u.check_veteran_promotion():
+		events.append(SimEvent.make("VETERAN_UP", u.pos, u.pos, 5, "veteran", "VETERAN! +5 HP", u.id))
+	return true
 
 
 static func _grant_lowest_free_tech(state: GameState, tribe_id: int) -> String:
