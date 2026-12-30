@@ -35,12 +35,12 @@
     },
     "port": {
       "id": "port", "name": "Port", "cost": 7, "tech": "fishing",
-      "terrains": ["water", "beach"], "pop": 1, "fireproof": true, "solid_bumper": false,
+      "terrains": ["water"], "pop": 1, "fireproof": true, "solid_bumper": false,
       "upgrades_to": "war_harbor", "desc": "+1 Pop; links coastal cities & embarks units."
     },
     "war_harbor": {
       "id": "war_harbor", "name": "War Harbor", "cost": 9, "tech": "navigation",
-      "terrains": ["water", "beach"], "pop": 2, "fireproof": true, "solid_bumper": false,
+      "terrains": ["water"], "pop": 2, "fireproof": true, "solid_bumper": false,
       "upgrades_to": "", "desc": "Upgraded Port; embarked units gain +1 Armor."
     },
     "market": {
@@ -75,12 +75,12 @@
     },
     "road": {
       "id": "road", "name": "Road", "cost": 3, "tech": "roads",
-      "terrains": ["field", "desert", "forest", "beach"], "pop": 0, "fireproof": false, "solid_bumper": false,
+      "terrains": ["field", "desert", "forest"], "pop": 0, "fireproof": false, "solid_bumper": false,
       "upgrades_to": "stone_causeway", "desc": "Connects cities (+1 Star/turn) & boosts movement."
     },
     "stone_causeway": {
       "id": "stone_causeway", "name": "Stone Causeway", "cost": 6, "tech": "chivalry",
-      "terrains": ["field", "desert", "forest", "beach", "water", "ice"], "pop": 0, "fireproof": true, "solid_bumper": false,
+      "terrains": ["field", "desert", "forest", "water", "ice"], "pop": 0, "fireproof": true, "solid_bumper": false,
       "upgrades_to": "", "desc": "Fireproof & uncrackable road/bridge."
     },
     "firebreak_trench": {

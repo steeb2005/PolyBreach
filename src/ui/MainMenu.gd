@@ -2,6 +2,7 @@ extends Control
 
 var _size_opt: OptionButton
 var _tribes_opt: OptionButton
+var _faction_opt: OptionButton
 var _seed_edit: LineEdit
 var _hotseat_chk: CheckBox
 var _speed_opt: OptionButton
@@ -119,6 +120,7 @@ func _build_menu() -> void:
 	_size_opt = OptionButton.new()
 	_size_opt.add_item("14 × 14 (Duel)", 14)
 	_size_opt.add_item("16 × 16 (Standard)", 16)
+	_size_opt.add_item("18 × 18 (Large)", 18)
 	_size_opt.add_item("20 × 20 (Grand)", 20)
 	_size_opt.add_item("30 × 30 (Epic)", 30)
 	cfg_grid.add_child(_size_opt)
@@ -129,6 +131,14 @@ func _build_menu() -> void:
 	_tribes_opt.add_item("3 Houses", 3)
 	_tribes_opt.add_item("4 Houses", 4)
 	cfg_grid.add_child(_tribes_opt)
+
+	_add_lbl(cfg_grid, "Your House:")
+	_faction_opt = OptionButton.new()
+	_faction_opt.add_item("Azure Vanguard (Blue)", 0)
+	_faction_opt.add_item("Crimson Pact (Red)", 1)
+	_faction_opt.add_item("Sunblade Sultanate (Desert)", 2)
+	_faction_opt.add_item("Verdant Tide (Teal)", 3)
+	cfg_grid.add_child(_faction_opt)
 
 	_add_lbl(cfg_grid, "Chronicle Seed:")
 	_seed_edit = LineEdit.new()
@@ -197,11 +207,14 @@ func _add_mode_btn(parent: Node, txt: String, col: Color, border: Color, cb: Cal
 func _launch(mode: String) -> void:
 	AudioManager.play("click")
 	var seed_val := int(_seed_edit.text) if _seed_edit.text.is_valid_int() else hash(_seed_edit.text)
+	var faction_colors: Array[String] = ["blue", "red", "amber", "teal"]
+	var f_idx := clampi(_faction_opt.get_selected_id(), 0, faction_colors.size() - 1)
 	MainGame.pending_config = {
 		"mode": mode,
 		"grid_size": _size_opt.get_selected_id(),
 		"seed": seed_val,
 		"hotseat": _hotseat_chk.button_pressed,
 		"num_tribes": _tribes_opt.get_selected_id(),
+		"player_color": faction_colors[f_idx],
 	}
 	get_tree().change_scene_to_file("res://src/view/MainGame.tscn")

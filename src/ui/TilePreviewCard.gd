@@ -246,7 +246,6 @@ func _terrain_flavor(terrain: String) -> String:
 		"forest": return "Dense timber — stops movement unless Fleet; grants 1.5× DEF."
 		"mountain": return "High peak — requires Climbing; grants +1 Vision & 1.5× DEF."
 		"desert": return "Sun-bleached sands — flat open ground (1.0× DEF)."
-		"beach": return "Coastal shore — place Ports to embark onto water."
 		"water": return "Deep water — requires Sailing or Port to cross; drowns pushed units."
 		_: return "Terrain tile."
 
@@ -317,12 +316,13 @@ class _TileDioramaView extends Control:
 			(_city != null and _city.owner_tribe_id != occ.tribe_id) or (_tile.is_village and _city == null)
 		)
 		if is_siege:
-			var bsheet := _get_burning_sheet(_city)
+			var bsheet := _get_burning_sheet(_city, _tile)
 			if bsheet != null:
 				draw_texture_rect_region(bsheet, dst, Rect2(144.0, 0.0, 144.0, 192.0), Color.WHITE)
 		elif _city != null:
+			var prefix := "desert_city" if _city.is_desert else "city"
 			var lvl := clampi(_city.level, 1, 5)
-			var cpath := "structures/city_l%d_walled.png" % lvl if (_city.has_wall and lvl >= 3) else "structures/city_l%d.png" % lvl
+			var cpath := "structures/%s_l%d_walled.png" % [prefix, lvl] if (_city.has_wall and lvl >= 3) else "structures/%s_l%d.png" % [prefix, lvl]
 			var ctex := _get_tex(cpath)
 			if ctex != null:
 				draw_texture_rect(ctex, dst, false)
@@ -370,29 +370,19 @@ class _TileDioramaView extends Control:
 			"desert_mountain": return _get_tex("tiles/desert_mountain_%d.png" % (tile.variant % 2))
 			"desert_quicksand": return _get_tex("tiles/desert_quicksand_0.png")
 			"desert_void": return _get_tex("tiles/desert_void_0.png")
-			"desert_beach": return _get_tex("tiles/desert_beach_%d.png" % _get_beach_dir(tile))
 			"water": return _get_tex("tiles/water_0.png")
-			"beach": return _get_tex("tiles/beach_%d.png" % _get_beach_dir(tile))
 			_: return _get_tex("tiles/%s_0.png" % tile.terrain)
 
-	func _get_beach_dir(tile: TileDataSim) -> int:
-		var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
-		for i in range(4):
-			var nt := _state.get_tile(tile.pos + dirs[i])
-			if nt != null and nt.terrain == "water":
-				return i
-		for i in range(4):
-			var nt := _state.get_tile(tile.pos + dirs[i])
-			if nt != null and nt.terrain in ["ice", "cracked_ice"]:
-				return i
-		return tile.variant % 4
-
-	func _get_burning_sheet(city: CitySim) -> Texture2D:
+	func _get_burning_sheet(city: CitySim, tile: TileDataSim = null) -> Texture2D:
+		var use_desert := city.is_desert if city != null else (tile != null and tile.terrain == "desert")
+		var prefix := "desert_city" if use_desert else "city"
 		if city == null:
-			return _get_tex("structures/city_l1_burning_sheet.png")
+			return _get_tex("structures/%s_l1_burning_sheet.png" % prefix)
 		var lvl := clampi(city.level, 1, 5)
 		if city.has_wall and lvl >= 3:
-			return _get_tex("structures/city_l%d_walled_burning_sheet.png" % lvl)
+			return _get_tex("structures/%s_l%d_walled_burning_sheet.png" % [prefix, lvl])
 		if lvl >= 5:
+			if use_desert:
+				return _get_tex("structures/desert_city_l5_burning_sheet.png")
 			return _get_tex("structures/city_l4_burning_sheet.png")
-		return _get_tex("structures/city_l%d_burning_sheet.png" % lvl)
+		return _get_tex("structures/%s_l%d_burning_sheet.png" % [prefix, lvl])

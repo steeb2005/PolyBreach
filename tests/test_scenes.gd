@@ -80,5 +80,16 @@ func _ready() -> void:
 			else:
 				print("MainGame (Domination 14x14 + End Turn) verified OK")
 
+			# Test Debug Gallery boot with Desert Cities & Burning Siege Zone E
+			MainGame.pending_config = { "mode": "debug_gallery" }
+			game_inst._start_match(MainGame.pending_config)
+			var dc_l5 := game_inst.state.get_city_at(Vector2i(2, 24))
+			var fc_l5 := game_inst.state.get_city_at(Vector2i(12, 5))
+			if dc_l5 == null or not dc_l5.is_desert or fc_l5 == null or fc_l5.is_desert:
+				push_error("Debug Gallery Zone E desert city check failed")
+				failures += 1
+			else:
+				print("Debug Gallery (Zone E Desert Cities & Burning Siege) verified OK")
+
 	print("=== Scene Smoke Test Result: %d failures ===" % failures)
 	get_tree().quit(0 if failures == 0 else 1)

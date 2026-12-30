@@ -25,6 +25,7 @@ static var pending_config: Dictionary = {
 	"seed": 1337,
 	"hotseat": false,
 	"num_tribes": 2,
+	"player_color": "blue",
 }
 
 
@@ -108,6 +109,8 @@ func _build_scene_tree() -> void:
 	vfx_layer = VfxLayer.new()
 	vfx_layer.z_index = 5
 	vfx_layer.projectile_impacted.connect(_on_projectile_impacted)
+	vfx_layer.storm_hit.connect(_on_storm_hit)
+	vfx_layer.frost_flash.connect(_on_frost_flash)
 	add_child(vfx_layer)
 
 	cam = CameraController.new()
@@ -363,7 +366,8 @@ func _start_match(cfg: Dictionary) -> void:
 		var seed_val := int(cfg.get("seed", 1337))
 		var hotseat := bool(cfg.get("hotseat", false))
 		var ntribes := int(cfg.get("num_tribes", 2))
-		state = MapGenerator.generate_match(gsize, mode, seed_val, hotseat, ntribes)
+		var player_color := str(cfg.get("player_color", "blue"))
+		state = MapGenerator.generate_match(gsize, mode, seed_val, hotseat, ntribes, player_color)
 		var ev: Array[SimEvent] = []
 		TurnManager.start_tribe_turn(state, 0, ev)
 		_add_log("Match started (%dx%d %s, Seed %d)." % [gsize, gsize, mode.capitalize(), seed_val])
@@ -954,6 +958,21 @@ func _on_projectile_impacted(impact_id: int) -> void:
 		victory_modal.open_for_state(state)
 
 
+func _on_storm_hit(target_id: int) -> void:
+	board_view.trigger_white_flash(target_id, 0.095)
+
+
+func _on_frost_flash(target_id: int) -> void:
+	board_view.trigger_white_flash(target_id, 0.14, Color("80e5ff"))
+
+
+func _is_wet_tile(pos: Vector2i) -> bool:
+	if state == null:
+		return false
+	var t := state.get_tile(pos)
+	return t != null and t.terrain in ["water", "ice", "cracked_ice"]
+
+
 func _handle_sim_events(events: Array[SimEvent]) -> void:
 	# Check if this batch is a single Archer/Mortar projectile attack so damage,
 	# HP drops, knockback, death, popups & SFX all wait until the projectile hits!
@@ -1023,6 +1042,21 @@ func _handle_sim_events(events: Array[SimEvent]) -> void:
 		return
 
 	vfx_layer.spawn_events(events, cam)
+	# Trigger 6-frame Storm Conduit lightning, staggered chain arcs, and 1-frame white silhouette flashes
+	var storm_hop := 0
+	for ev in events:
+		if ev.type == "VFX" and ev.tag == "storm_primary":
+			vfx_layer.spawn_storm_strike(ev.to_pos, _is_wet_tile(ev.to_pos))
+			if ev.target_id > 0:
+				board_view.trigger_white_flash(ev.target_id, 0.095)
+		elif ev.type == "VFX" and ev.tag == "storm_chain":
+			storm_hop += 1
+			var delay := 0.14 + float(storm_hop - 1) * 0.10
+			vfx_layer.spawn_storm_chain(ev.from_pos, ev.to_pos, delay, _is_wet_tile(ev.to_pos), ev.target_id)
+		elif ev.type == "VFX" and ev.tag == "frost_sigil":
+			vfx_layer.spawn_frost_sigil(ev.to_pos, ev.target_id)
+			if ev.target_id > 0:
+				board_view.delay_frozen_visual(ev.target_id, 0.36)
 	# Detect melee kills that auto-advance so the attacker plays its attack on the
 	# original tile FIRST, then smoothly slides onto the defeated enemy's tile!
 	var advance_by_unit: Dictionary = {}
@@ -1036,8 +1070,14 @@ func _handle_sim_events(events: Array[SimEvent]) -> void:
 				if not handled_advance.has(ev.unit_id):
 					handled_advance[ev.unit_id] = true
 					board_view.trigger_advance_anim(ev.unit_id, ev.from_pos, ev.to_pos, 0.50, 0.28)
+			elif ev.tag == "skirmisher_dash":
+				board_view.spawn_emerald_afterimages(ev.unit_id, ev.from_pos, ev.to_pos)
+				vfx_layer.spawn_skirmisher_motes(ev.from_pos, ev.to_pos)
+				board_view.trigger_unit_anim(ev.unit_id, "walk", 0.30)
 			else:
 				board_view.trigger_unit_anim(ev.unit_id, "walk", 0.36)
+		elif ev.type == "VFX" and ev.tag == "skirmisher_ready":
+			pass
 		elif ev.type in ["VFX", "DAMAGE", "TELEGRAPH_FIRE"] and ev.unit_id > 0:
 			if advance_by_unit.has(ev.unit_id):
 				if not handled_advance.has(ev.unit_id):

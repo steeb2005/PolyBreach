@@ -13,6 +13,7 @@ var has_workshop: bool = false
 var park_count: int = 0
 var border_radius: int = 1
 var connected_to_capital: bool = false
+var is_desert: bool = false
 var pending_level_ups: Array[int] = [] # Levels awaiting binary fork choice
 
 
@@ -30,6 +31,7 @@ func clone() -> CitySim:
 	c.park_count = park_count
 	c.border_radius = border_radius
 	c.connected_to_capital = connected_to_capital
+	c.is_desert = is_desert
 	c.pending_level_ups = pending_level_ups.duplicate()
 	return c
 

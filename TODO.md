@@ -99,12 +99,12 @@ Tracked overhaul list for visuals, UI, and enemy telegraph mechanics.
 > *Note:* Reuse existing `resource_ore` and `resource_fish` sprites for desert mountains and water.
 
 ### 8.3 Desert City Sprites (`L1–L5` + Walled `L3–L5` + Burning Siege)
-- [ ] **L1 — Nomad Outpost:** Low mudbrick adobe huts, striped linen awnings, clay water amphoras, and a small central well.
-- [ ] **L2 — Caravan Town:** Taller plastered sandstone houses, flat rooftop terraces, woven shade canopies, spice market stalls, and a small minaret-style watch lantern.
-- [ ] **L3 — Oasis Citadel (Unwalled & Walled):** Domed sandstone keep with brass finials, arched courtyard, palm garden, and (when walled) crenelated mudbrick ramparts with sloped corner bastions.
-- [ ] **L4 — Sun Palace (Unwalled & Walled):** Multi-tiered gilded dome palace, turquoise-tiled spires, twin courtyard obelisks, aqueduct arches, and (when walled) reinforced sandstone curtain walls with brass-bound gatehouse.
-- [ ] **L5 — Grand Sultanate Capital (Unwalled & Walled):** Massive stepped ziggurat-citadel crowned by a glowing golden sun-dome, cobalt/turquoise tiled towers, hanging silk banners, and colossal arched ramparts.
-- [ ] **Burning Siege Sheets:** 4-frame animated burning overlays (dirt cliff stripped) for each desert city level matching the existing `_siege_layer` system.
+- [x] **L1 — Nomad Outpost:** Low mudbrick adobe huts, striped linen awnings, clay water amphoras, and a small central well.
+- [x] **L2 — Caravan Town:** Taller plastered sandstone houses, flat rooftop terraces, woven shade canopies, spice market stalls, and a small minaret-style watch lantern.
+- [x] **L3 — Oasis Citadel (Unwalled & Walled):** Domed sandstone keep with brass finials, arched courtyard, palm garden, and (when walled) crenelated mudbrick ramparts with sloped corner bastions.
+- [x] **L4 — Sun Palace (Unwalled & Walled):** Multi-tiered gilded dome palace, turquoise-tiled spires, twin courtyard obelisks, aqueduct arches, and (when walled) reinforced sandstone curtain walls with brass-bound gatehouse.
+- [x] **L5 — Grand Sultanate Capital (Unwalled & Walled):** Massive stepped ziggurat-citadel crowned by a glowing golden sun-dome, cobalt/turquoise tiled towers, hanging silk banners, and colossal arched ramparts.
+- [x] **Burning Siege Sheets:** 4-frame animated burning overlays (dirt/sand cliff stripped) for all 8 desert city variants matching `_siege_layer`, triggered strictly when claiming villages on sand (`desert`) tiles.
 
 ### 8.4 Desert Biome Caveats & Mechanics
 - [ ] **Heat Exposure (No Oasis/Shade):** Starting a turn on open `desert` outside your own city borders after moving twice in a row (or standing next to fire) could deal `1` Heat fatigue—OR keep it gentler: **Fire spreads faster** across dry scrub/oil moats and leaves scorched **Dry Sand** behind.
@@ -120,19 +120,19 @@ Tracked overhaul list for visuals, UI, and enemy telegraph mechanics.
 - [ ] **Basilisk / Sand Wyrm** *(boss monster)* — Colossal armored sandstone wyrm bursting upward with brass-spined ridge plates and molten amber throat. *Attack — Dune Breath:* `directional_line` fire/sand blast (`3 dmg` + ignites).
 
 ### 8.6 New Desert Tribe — *Sunblade Sultanate* (Same Attacks & Stats, Desert Visuals)
-- [ ] **Warrior** — Sun-bronze lamellar chestplate, cream keffiyeh wrap, curved scimitar, and round brass-rimmed leather shield.
-- [ ] **Scout** — Lightweight hooded sand-cloak runner, desert scarf across face, twin curved daggers, brass spyglass strap.
-- [ ] **Rider** — Turbaned lancer mounted on an armored **war camel / desert steed** with flowing faction-colored saddlecloth and tasseled lance.
-- [ ] **Archer** — Draped desert nomad hood, recurve horn bow, woven quiver wrapped in silk sashes, leather arm guards.
-- [ ] **Defender** — Heavy golden-bronze scale armor, tall kite-shaped brass-inlaid shield, plumed steel nasal helm.
-- [ ] **Swordsman** — Ornate faction-trimmed turban helm, sweeping broad scimitar / shamshir, layered teal/gold silk sash over mail.
-- [ ] **Mortar** — Ornate brass-banded bronze siege bombard resting on a cedar sand-sled carriage, manned by a turbaned engineer holding a glowing match.
-- [ ] **Mystic** — Flowing hooded robes with geometric gold trim, glowing turquoise sun-disk staff, floating desert incense censer.
-- [ ] **Titan** — Colossal carved sandstone & gilded-bronze **Anubis/Solar Colossus** with glowing sun-crest eyes, cracked granite fists, and flowing royal banners on its shoulders.
+- [x] **Warrior** — Sun-bronze lamellar chestplate, cream keffiyeh wrap, curved scimitar, and round brass-rimmed leather shield.
+- [x] **Scout** — Lightweight hooded sand-cloak runner, desert scarf across face, twin curved daggers, brass spyglass strap.
+- [x] **Rider** — Turbaned lancer mounted on an armored **war camel / desert steed** with flowing faction-colored saddlecloth and tasseled lance.
+- [x] **Archer** — Draped desert nomad hood, recurve horn bow, woven quiver wrapped in silk sashes, leather arm guards.
+- [x] **Defender** — Heavy golden-bronze scale armor, tall kite-shaped brass-inlaid shield, plumed steel nasal helm.
+- [x] **Swordsman** — Ornate faction-trimmed turban helm, sweeping broad scimitar / shamshir, layered teal/gold silk sash over mail.
+- [x] **Mortar** — Ornate brass-banded bronze siege bombard resting on a cedar sand-sled carriage, manned by a turbaned engineer holding a glowing match.
+- [x] **Mystic** — Flowing hooded robes with geometric gold trim, glowing turquoise sun-disk staff, floating desert incense censer.
+- [x] **Titan** — Colossal carved sandstone & gilded-bronze **Anubis/Solar Colossus** with glowing sun-crest eyes, cracked granite fists, and flowing royal banners on its shoulders.
 
 ---
 
 ## Verification After Major Changes
 - Run Godot import pass: `--headless --path . --import`
-- Run simulation tests: `--headless --path . -s "res://tests/test_runner.gd"` (target: 101/101 passing)
+- Run simulation tests: `--headless --path . -s "res://tests/test_runner.gd"` (target: 127/127 passing)
 - Run scene smoke test: `--headless --path . "res://tests/TestScenes.tscn"` (target: 0 failures)

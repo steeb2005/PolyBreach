@@ -2,7 +2,7 @@ class_name TileDataSim
 extends RefCounted
 
 var pos: Vector2i = Vector2i.ZERO
-var terrain: String = "field" # field, forest, burning_forest, ash, mountain, desert, beach, water, ice, cracked_ice, void
+var terrain: String = "field" # field, forest, burning_forest, ash, mountain, desert, water, ice, cracked_ice, void
 var variant: int = 0
 var burn_turns: int = 0
 var smoke_turns: int = 0
@@ -45,7 +45,7 @@ func clone() -> TileDataSim:
 
 
 func is_desert_terrain() -> bool:
-	return terrain in ["desert", "desert_forest", "desert_mountain", "desert_beach", "desert_quicksand", "desert_void"]
+	return terrain in ["desert", "desert_forest", "desert_mountain", "desert_quicksand", "desert_void"]
 
 
 func get_resource_sprite_key() -> String:

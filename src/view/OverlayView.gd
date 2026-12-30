@@ -104,7 +104,7 @@ func _get_ability_arrow_hints() -> Array[Dictionary]:
 		"shock_shell", "judgment_crest", "judgment_drop":
 			for od: Vector2i in ortho:
 				var np := preview_target_cell + od
-				if state.in_bounds(np):
+				if state.in_bounds(np) and not (aid in ["judgment_crest", "judgment_drop"] and np == caster.pos):
 					hints.append({ "cell": np, "dir": od })
 		"void_singularity":
 			for od: Vector2i in ortho:

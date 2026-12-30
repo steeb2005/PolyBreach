@@ -74,15 +74,15 @@ static func _is_target_valid_for(state: GameState, unit: UnitSim, aid: String, p
 			if d.x != 0 and d.y != 0:
 				return false
 			return occ != null
-		"smoke_dash", "judgment_drop":
+		"smoke_dash":
 			# Must land on an unoccupied passable tile
 			if occ != null:
 				return false
 			if tile.terrain in ["water", "void", "mountain"]:
 				return false
 			return true
-		"shock_shell", "void_singularity", "judgment_crest":
-			# Can target any tile in range (including empty tiles between enemies!)
+		"shock_shell", "void_singularity", "judgment_crest", "judgment_drop":
+			# Can target any tile in range (including enemy-occupied or empty tiles!)
 			return true
 		"ember_torch", "ember_arrow":
 			# Any unit or ignitable terrain (Forest, Ice, Cracked Ice, Oil Moat)
@@ -120,7 +120,9 @@ static func execute_ability(state: GameState, unit: UnitSim, target_pos: Vector2
 		"ram_punch", "kinetic_gauntlet":
 			var dmg := 1 + bonus + (1 if unit.has_upgrade("ram_dmg") else 0) + (2 if unit.has_upgrade("titan_dmg") else 0)
 			var push_d := 2 if (unit.has_upgrade("ram_push2") or unit.has_upgrade("titan_push2")) else 1
-			events.append(SimEvent.make("VFX", unit.pos, target_pos, dmg, "kinetic", "Ram Punch!"))
+			var vfx_tag := "kinetic_gauntlet" if aid == "kinetic_gauntlet" else "kinetic"
+			var vfx_lbl := "Kinetic Gauntlet!" if aid == "kinetic_gauntlet" else "Ram Punch!"
+			events.append(SimEvent.make("VFX", unit.pos, target_pos, dmg, vfx_tag, vfx_lbl, unit.id))
 			var occ := state.get_unit_at(target_pos)
 			if occ != null:
 				DisplacementResolver.apply_flat_damage(state, occ, dmg, unit.tribe_id, events, false, false, unit)
@@ -158,12 +160,16 @@ static func execute_ability(state: GameState, unit: UnitSim, target_pos: Vector2
 
 		"ember_arrow", "ember_torch":
 			var dmg := 1 + bonus
-			events.append(SimEvent.make("VFX", unit.pos, target_pos, dmg, "fire", "Ember!", unit.id))
 			var targets: Array[Vector2i] = [target_pos]
 			if unit.has_upgrade("ember_line2") and dir != Vector2i.ZERO:
 				var next_t := target_pos + dir
 				if state.in_bounds(next_t):
 					targets.append(next_t)
+			if aid == "ember_torch":
+				for tp in targets:
+					events.append(SimEvent.make("VFX", unit.pos, tp, dmg, "ember_torch", "Ember!" if tp == target_pos else "", unit.id))
+			else:
+				events.append(SimEvent.make("VFX", unit.pos, target_pos, dmg, "fire", "Ember!", unit.id))
 			for tp in targets:
 				var occ := state.get_unit_at(tp)
 				if occ != null and occ.alive:
@@ -193,11 +199,11 @@ static func execute_ability(state: GameState, unit: UnitSim, target_pos: Vector2
 						DisplacementResolver.push_unit(state, occ, dir, 1, unit, events)
 
 		"judgment_drop":
-			var old_pos := unit.pos
 			var dmg := 2 + bonus + (1 if unit.has_upgrade("drop_dmg") else 0)
-			unit.pos = target_pos
-			events.append(SimEvent.make("MOVE", old_pos, target_pos, 0, "judgment", "Judgment Drop!", unit.id))
-			events.append(SimEvent.make("VFX", target_pos, target_pos, dmg, "judgment", "SLAM!"))
+			events.append(SimEvent.make("VFX", unit.pos, target_pos, dmg, "judgment_crest", "Judgment Drop!", unit.id))
+			var center_u := state.get_unit_at(target_pos)
+			if center_u != null and center_u.alive:
+				DisplacementResolver.apply_flat_damage(state, center_u, dmg, unit.tribe_id, events, false, false, unit)
 			if unit.has_upgrade("drop_crater"):
 				DisplacementResolver.impact_ice(state, target_pos, unit.tribe_id, events)
 				var tt := state.get_tile(target_pos)
@@ -205,14 +211,13 @@ static func execute_ability(state: GameState, unit: UnitSim, target_pos: Vector2
 					tt.burn_turns = 0
 					if tt.terrain == "burning_forest":
 						tt.terrain = "ash"
+			else:
+				DisplacementResolver.impact_ice(state, target_pos, unit.tribe_id, events)
 			for od: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 				var np: Vector2i = target_pos + od
 				var adj := state.get_unit_at(np)
-				if adj != null and adj.alive:
-					DisplacementResolver.apply_flat_damage(state, adj, dmg, unit.tribe_id, events, false, false, unit)
-					if adj.alive:
-						DisplacementResolver.push_unit(state, adj, od, 1, unit, events)
-			state.reveal_fog(unit.tribe_id, unit.pos, state.get_effective_vision(unit))
+				if adj != null and adj.alive and adj.id != unit.id:
+					DisplacementResolver.push_unit(state, adj, od, 1, unit, events)
 
 		"shock_shell":
 			var dmg := 1 + bonus + (2 if unit.has_upgrade("shell_dmg2") else 0)
@@ -226,25 +231,25 @@ static func execute_ability(state: GameState, unit: UnitSim, target_pos: Vector2
 			# Push all 4 orthogonal neighbors outward 1 tile
 			for od: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 				var adj := state.get_unit_at(target_pos + od)
-				if adj != null and adj.alive:
+				if adj != null and adj.alive and adj.id != unit.id:
 					DisplacementResolver.push_unit(state, adj, od, 1, unit, events)
 
 		"judgment_crest":
 			var dmg := 2 + bonus
-			events.append(SimEvent.make("VFX", unit.pos, target_pos, dmg, "judgment", "Judgment Crest!"))
+			events.append(SimEvent.make("VFX", unit.pos, target_pos, dmg, "judgment_crest", "Judgment Crest!", unit.id))
 			var center_u := state.get_unit_at(target_pos)
 			if center_u != null and center_u.alive:
 				DisplacementResolver.apply_flat_damage(state, center_u, dmg, unit.tribe_id, events, false, false, unit)
 			DisplacementResolver.impact_ice(state, target_pos, unit.tribe_id, events)
 			for od: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 				var adj := state.get_unit_at(target_pos + od)
-				if adj != null and adj.alive:
+				if adj != null and adj.alive and adj.id != unit.id:
 					DisplacementResolver.push_unit(state, adj, od, 1, unit, events)
 
 		"storm_conduit":
 			var dmg := 2 + bonus
 			var occ := state.get_unit_at(target_pos)
-			events.append(SimEvent.make("VFX", unit.pos, target_pos, dmg, "storm", "Chain Lightning!"))
+			events.append(SimEvent.make("VFX", unit.pos, target_pos, dmg, "storm_primary", "Chain Lightning!", unit.id, occ.id if occ != null else -1))
 			if occ != null and occ.alive:
 				var hit_ids: Array[int] = [occ.id]
 				_storm_hit(state, occ, dmg, unit, events)
@@ -259,14 +264,14 @@ static func execute_ability(state: GameState, unit: UnitSim, target_pos: Vector2
 						if adj != null and adj.alive and adj.tribe_id != unit.tribe_id and not hit_ids.has(adj.id):
 							hit_ids.append(adj.id)
 							jumped += 1
-							events.append(SimEvent.make("VFX", cur, np, 1, "storm", "Arc!"))
+							events.append(SimEvent.make("VFX", cur, np, 1, "storm_chain", "Arc!", unit.id, adj.id))
 							_storm_hit(state, adj, 1, unit, events)
 							frontier.append(np)
 							if jumped >= 2:
 								break
 
 		"void_singularity":
-			events.append(SimEvent.make("VFX", unit.pos, target_pos, 0, "void", "Void Singularity!"))
+			events.append(SimEvent.make("VFX", unit.pos, target_pos, 0, "void_singularity", "Void Singularity!", unit.id))
 			# Pull all 4 orthogonal neighbors 1 tile inward toward target_pos (clockwise from North)
 			for od: Vector2i in [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]:
 				var adj := state.get_unit_at(target_pos + od)
@@ -292,7 +297,8 @@ static func execute_ability(state: GameState, unit: UnitSim, target_pos: Vector2
 						DisplacementResolver.cancel_telegraph(state, occ, unit, events, "Stunned!")
 
 		"frost_sigil":
-			events.append(SimEvent.make("VFX", unit.pos, target_pos, 0, "frost", "Frost Sigil!"))
+			var occ_pre := state.get_unit_at(target_pos)
+			events.append(SimEvent.make("VFX", unit.pos, target_pos, 0, "frost_sigil", "Frost Sigil!", unit.id, occ_pre.id if occ_pre != null else -1))
 			var tt := state.get_tile(target_pos)
 			if tt != null and tt.terrain == "water":
 				tt.terrain = "ice"
@@ -305,12 +311,14 @@ static func execute_ability(state: GameState, unit: UnitSim, target_pos: Vector2
 
 	unit.acted_this_turn = true
 	unit.ability_used_this_turn = true
+	if unit.alive and unit.has_skirmisher_escape() and not unit.escape_used:
+		events.append(SimEvent.make("VFX", unit.pos, unit.pos, 0, "skirmisher_ready", "Hit & Run!", unit.id))
 	return true
 
 
 static func _storm_hit(state: GameState, victim: UnitSim, dmg: int, caster: UnitSim, events: Array[SimEvent]) -> void:
 	var t := state.get_tile(victim.pos)
-	var is_wet := t != null and t.terrain in ["water", "beach", "ice", "cracked_ice"]
+	var is_wet := t != null and t.terrain in ["water", "ice", "cracked_ice"]
 	DisplacementResolver.apply_flat_damage(state, victim, dmg, caster.tribe_id, events, false, false, caster)
 	if victim.alive and is_wet:
 		DisplacementResolver.cancel_telegraph(state, victim, caster, events, "Shocked!")

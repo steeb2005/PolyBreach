@@ -274,7 +274,8 @@ func _build_city_section(state: GameState, city: CitySim) -> void:
 	cimg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	var clvl := clampi(city.level, 1, 5)
 	var csuffix := "_walled" if city.has_wall and clvl >= 3 else ""
-	var cpath := "res://assets/sprites/structures/city_l%d%s.png" % [clvl, csuffix]
+	var cprefix := "desert_city" if city.is_desert else "city"
+	var cpath := "res://assets/sprites/structures/%s_l%d%s.png" % [cprefix, clvl, csuffix]
 	if ResourceLoader.exists(cpath):
 		cimg.texture = load(cpath) as Texture2D
 	cframe.add_child(cimg)

@@ -58,7 +58,7 @@
       "damage": 2,
       "push": 1,
       "shape": "radial_push",
-      "desc": "2 flat dmg center + pushes all 4 surrounding tiles 1 tile outward."
+      "desc": "Sky strike (stays on tile): 2 flat dmg center + pushes all 4 surrounding units 1 tile outward."
     },
     "frost_sigil": {
       "id": "frost_sigil",
@@ -147,7 +147,7 @@
       "range_max": 2,
       "damage": 2,
       "push": 1,
-      "desc": "Jump up to 2 tiles onto an open tile, slam 2 dmg & push all 4 neighbors outward."
+      "desc": "Sky strike (stays on tile): 2 flat dmg center + pushes all 4 surrounding units 1 tile outward."
     },
     "shock_shell": {
       "id": "shock_shell",

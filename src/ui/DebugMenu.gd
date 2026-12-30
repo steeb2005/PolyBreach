@@ -266,7 +266,7 @@ func _build_map_tab() -> void:
 
 	_lbl(box, "TERRAIN & HAZARDS", UiTheme.COL_CYAN)
 	_terrain_opt = OptionButton.new()
-	for t in ["field", "forest", "burning_forest", "ash", "mountain", "desert", "desert_forest", "desert_mountain", "desert_quicksand", "desert_void", "desert_beach", "beach", "water", "ice", "cracked_ice", "void"]:
+	for t in ["field", "forest", "burning_forest", "ash", "mountain", "desert", "desert_forest", "desert_mountain", "desert_quicksand", "desert_void", "water", "ice", "cracked_ice", "void"]:
 		_terrain_opt.add_item(t.replace("_", " ").capitalize())
 		_terrain_opt.set_item_metadata(_terrain_opt.item_count - 1, t)
 	box.add_child(_terrain_opt)
@@ -373,11 +373,11 @@ func _rebuild_preview_gallery() -> void:
 		for mid in ["dire_boar", "flame_imp", "goblin_sapper", "stone_troll", "chain_wraith", "cinder_dragon"]:
 			items.append({ "label": mid.replace("_", " ").capitalize(), "path": "res://assets/sprites/mobs/%s.png" % mid })
 	elif cat == "Terrain & Hazards":
-		for t: String in ["field_0", "forest_0", "burning_forest_0", "ash_0", "mountain_0", "desert_0", "beach_0", "beach_1", "beach_2", "beach_3", "water_0", "ice_0", "cracked_ice_0", "void_0", "fog_0", "smoke_0"]:
-			var lbl: String = t.replace("beach_0", "Beach SE").replace("beach_1", "Beach SW").replace("beach_2", "Beach NW").replace("beach_3", "Beach NE").replace("_0", "").replace("_", " ").capitalize()
+		for t: String in ["field_0", "forest_0", "burning_forest_0", "ash_0", "mountain_0", "desert_0", "desert_forest_0", "desert_forest_1", "desert_mountain_0", "desert_quicksand_0", "desert_void_0", "water_0", "ice_0", "cracked_ice_0", "void_0", "fog_0", "smoke_0"]:
+			var lbl: String = t.replace("_0", "").replace("_", " ").capitalize()
 			items.append({ "label": lbl, "path": "res://assets/sprites/tiles/%s.png" % t })
 	elif cat == "Cities & Buildings":
-		for s in ["village", "city_l1", "city_l2", "city_l3", "city_l4", "city_l5", "city_l3_walled", "city_l4_walled", "city_l5_walled", "lumber_hut", "sawmill", "farm", "windmill", "mine", "forge", "port", "war_harbor", "market", "grand_exchange", "watchpost", "overwatch_tower", "reliquary", "grand_shrine", "stone_causeway", "firebreak_trench", "oil_moat"]:
+		for s in ["village", "city_l1", "city_l2", "city_l3", "city_l4", "city_l5", "city_l3_walled", "city_l4_walled", "city_l5_walled", "desert_city_l1", "desert_city_l2", "desert_city_l3", "desert_city_l4", "desert_city_l5", "desert_city_l3_walled", "desert_city_l4_walled", "desert_city_l5_walled", "lumber_hut", "sawmill", "farm", "windmill", "mine", "forge", "port", "war_harbor", "market", "grand_exchange", "watchpost", "overwatch_tower", "reliquary", "grand_shrine", "stone_causeway", "firebreak_trench", "oil_moat"]:
 			items.append({ "label": s.replace("_", " ").capitalize(), "path": "res://assets/sprites/structures/%s.png" % s })
 	elif cat == "Ruins & Relics":
 		for r in ["ancient_armory_ember_torch", "ancient_armory_frost_sigil", "ancient_armory_judgment_crest", "ancient_armory_kinetic_gauntlet", "ancient_armory_skirmishers_sigil", "ancient_armory_storm_conduit", "ancient_armory_void_singularity", "elemental_brazier", "forgotten_vault", "scholars_obelisk", "abandoned_foundry", "watchmans_spire"]:
@@ -819,7 +819,7 @@ func _on_spawn_full_diorama() -> void:
 		return
 	_state.fog_enabled = false
 	# Paint a neat row of all terrains along row 0, buildings along row 2, ruins along row 4, units row 6, mobs row 8
-	var terrains := ["field", "forest", "burning_forest", "ash", "mountain", "desert", "beach", "water", "ice", "cracked_ice", "void"]
+	var terrains := ["field", "forest", "burning_forest", "ash", "mountain", "desert", "water", "ice", "cracked_ice", "void"]
 	for i in range(mini(terrains.size(), _state.width)):
 		var t := _state.get_tile(Vector2i(i, 0))
 		t.terrain = terrains[i]

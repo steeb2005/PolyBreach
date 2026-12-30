@@ -145,16 +145,77 @@ def main() -> None:
     scrub_rgb = Image.open(SCRUB_SHEET).convert("RGB")
     sw, sh = scrub_rgb.size
     mid_crop = scrub_rgb.crop((int(sw * 0.31), 0, int(sw * 0.68), int(sh * 0.82)))
-    scrub_raw = remove_white_bg(mid_crop, thresh=215, strip_enclosed=True)
-    # Also strip any remaining neutral light-grey slivers inside the upper canopy
+    scrub_raw = remove_white_bg(mid_crop, thresh=205, strip_enclosed=True)
+
+    # Aggressively strip enclosed neutral white/grey gaps in the upper canopy & branches
     sarr = np.array(scrub_raw)
     sh2, sw2, _ = sarr.shape
     schroma = sarr[:, :, :3].max(axis=2).astype(np.int16) - sarr[:, :, :3].min(axis=2).astype(np.int16)
     sluma = sarr[:, :, :3].mean(axis=2)
-    sbg_hole = (sarr[:, :, 3] > 0) & (((sluma >= 198) & (schroma <= 20)) | ((sluma >= 155) & (schroma <= 12)))
-    sbg_hole[int(sh2 * 0.62):, :] = False
+    sbg_hole = (sarr[:, :, 3] > 0) & (((sluma >= 180) & (schroma <= 28)) | ((sluma >= 140) & (schroma <= 18)))
+    sbg_hole[int(sh2 * 0.60):, :] = False
     sarr[sbg_hole, 3] = 0
+
+    # Iteratively peel pale JPEG white-halo fringe pixels touching transparency (full resolution!)
+    # Stops right at the dark crisp ink outline / rich foliage & sandstone colors.
+    for _pass in range(4):
+        alpha = sarr[:, :, 3] > 0
+        trans = ~alpha
+        touches_trans = np.zeros_like(alpha)
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            touches_trans |= (alpha & np.roll(np.roll(trans, dy, axis=0), dx, axis=1))
+        touches_trans[0, :] |= alpha[0, :]
+        touches_trans[-1, :] |= alpha[-1, :]
+        touches_trans[:, 0] |= alpha[:, 0]
+        touches_trans[:, -1] |= alpha[:, -1]
+
+        luma = 0.299 * sarr[:, :, 0] + 0.587 * sarr[:, :, 1] + 0.114 * sarr[:, :, 2]
+        chroma = sarr[:, :, :3].max(axis=2).astype(np.int16) - sarr[:, :, :3].min(axis=2).astype(np.int16)
+        # Pale white/grey/cream halo (keep dark outlines & rich foliage/sandstone)
+        fringe = touches_trans & ((luma >= 165) | ((luma >= 125) & (chroma <= 26)))
+        # Protect warm saturated golden sand top faces (high chroma) on the lower block edge
+        fringe &= ~((np.arange(sh2)[:, None] >= int(sh2 * 0.52)) & (chroma >= 55) & (luma < 215))
+        if not np.any(fringe):
+            break
+        sarr[fringe, 3] = 0
+
     scrub_tile = fit_tile_72x96(Image.fromarray(sarr, "RGBA"))
+
+    # Final 72x96 pass on desert_forest_1: darken any residual bright edge-blend pixels
+    # touching transparency & clear tiny white flecks inside the canopy/branch gaps.
+    fa = np.array(scrub_tile).copy()
+    fh, fw, _ = fa.shape
+    f_solid = fa[:, :, 3] > 0
+    f_trans = ~f_solid
+    f_edge = np.zeros_like(f_solid)
+    for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        f_edge |= (f_solid & np.roll(np.roll(f_trans, dy, axis=0), dx, axis=1))
+    f_edge[0, :] |= f_solid[0, :]
+    f_edge[-1, :] |= f_solid[-1, :]
+    f_edge[:, 0] |= f_solid[:, 0]
+    f_edge[:, -1] |= f_solid[:, -1]
+    for y in range(fh):
+        for x in range(fw):
+            if not f_solid[y, x]:
+                continue
+            r, g, b, _a = int(fa[y, x, 0]), int(fa[y, x, 1]), int(fa[y, x, 2]), int(fa[y, x, 3])
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            chr_v = max(r, g, b) - min(r, g, b)
+            # Clear pale neutral white/grey gaps inside canopy branches
+            if y < 50 and lum >= 150 and chr_v <= 24:
+                fa[y, x] = [0, 0, 0, 0]
+                continue
+            # Remove pale outer fringe halo pixels left by resize interpolation
+            if f_edge[y, x]:
+                if lum >= 168 and chr_v <= 50:
+                    fa[y, x] = [0, 0, 0, 0]
+                elif y < 58 and lum >= 145 and chr_v <= 48:
+                    # Trim light olive-white halo around acacia foliage
+                    fa[y, x] = [int(r * 0.62), int(g * 0.64), int(b * 0.52), 255]
+                elif y >= 58 and lum >= 130 and chr_v <= 36:
+                    # Darken pale greyish-white sandstone rim edges to match warm brown ink
+                    fa[y, x] = [int(r * 0.50), int(g * 0.36), int(b * 0.28), 255]
+    scrub_tile = Image.fromarray(fa, "RGBA")
 
     for name, tile in (("desert_forest_0.png", oasis_tile), ("desert_forest_1.png", scrub_tile)):
         tile.save(os.path.join(TILES_DIR, name), format="PNG")

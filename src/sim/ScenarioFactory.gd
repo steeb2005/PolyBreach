@@ -37,11 +37,9 @@ static func create_turn6_showcase() -> GameState:
 	for p in [Vector2i(5, 6), Vector2i(6, 6), Vector2i(5, 7), Vector2i(6, 7), Vector2i(3, 7)]:
 		s.get_tile(p).terrain = "forest"
 
-	# Coastal water + beach on far right for extra push-drown fun
+	# Coastal water on far right for extra push-drown fun
 	for y in range(10):
 		s.get_tile(Vector2i(9, y)).terrain = "water"
-		if y >= 2 and y <= 7:
-			s.get_tile(Vector2i(8, y)).terrain = "beach"
 	s.get_tile(Vector2i(8, 2)).terrain = "ice"
 	s.get_tile(Vector2i(7, 8)).terrain = "void"
 
@@ -148,7 +146,7 @@ static func create_debug_gallery() -> GameState:
 	s.fog_enabled = true
 	s.turn = 1
 	s.rng_seed = 999
-	s.init_grid(14, 21)
+	s.init_grid(14, 25)
 
 	# Player tribe (all techs unlocked, plenty of Stars for inspecting/testing)
 	var p0 := TribeSim.new()
@@ -162,13 +160,13 @@ static func create_debug_gallery() -> GameState:
 	for tid in GameData.techs.keys():
 		all_techs.append(str(tid))
 	p0.techs.assign(all_techs)
-	p0.init_fog(14 * 21, true) # Reveal everything except the 2x2 Fog sample patch
+	p0.init_fog(14 * 25, true) # Reveal everything except the 2x2 Fog sample patch
 	s.tribes.append(p0)
 
 	# Extra tribes solely for faction-color unit preview
 	var extra_factions := [
 		{ "name": "Crimson", "color": "red" },
-		{ "name": "Gilded", "color": "amber" },
+		{ "name": "Sunblade", "color": "amber" },
 		{ "name": "Verdant", "color": "teal" },
 	]
 	for idx in range(extra_factions.size()):
@@ -177,7 +175,7 @@ static func create_debug_gallery() -> GameState:
 		tr.name = extra_factions[idx]["name"]
 		tr.faction_color = extra_factions[idx]["color"]
 		tr.is_ai = true
-		tr.init_fog(14 * 21, true)
+		tr.init_fog(14 * 25, true)
 		s.tribes.append(tr)
 
 	# Helper to paint a 2x2 terrain patch with cycling variants
@@ -205,7 +203,6 @@ static func create_debug_gallery() -> GameState:
 		for dx in range(2):
 			p0.fog[(0 + dy) * s.width + (12 + dx)] = 0
 
-	paint_2x2.call(0, 2, "beach")
 	paint_2x2.call(2, 2, "water")
 	paint_2x2.call(4, 2, "ice")
 	paint_2x2.call(6, 2, "cracked_ice")
@@ -338,9 +335,9 @@ static func create_debug_gallery() -> GameState:
 		["forest",   "forest",   "mountain", "forest",        "field",         "desert_mountain", "desert_mountain", "desert",          "desert",           "desert",          "desert",           "desert_mountain", "desert",           "desert"],
 		["forest",   "field",    "forest",   "forest",        "desert_forest", "desert_forest",   "desert",          "desert_mountain", "desert",           "desert_quicksand","desert",           "desert",          "desert_void",      "desert"],
 		["field",    "forest",   "field",    "desert_forest", "field",         "desert",          "desert_forest",   "desert",          "desert",           "desert",          "desert_forest",    "desert",          "desert",           "desert"],
-		["forest",   "field",    "forest",   "field",         "desert",        "desert_forest",   "desert",          "desert_quicksand","desert",           "desert",          "desert_beach",     "desert_beach",    "desert_beach",     "desert_beach"],
-		["beach",    "beach",    "field",    "beach",         "desert_beach",  "desert_beach",    "desert",          "desert",          "desert_beach",     "desert_beach",    "water",            "water",           "water",            "water"],
-		["water",    "water",    "beach",    "water",         "water",         "water",           "desert_beach",    "desert_beach",    "water",            "water",           "water",            "water",           "water",            "water"],
+		["forest",   "field",    "forest",   "field",         "desert",        "desert_forest",   "desert",          "desert_quicksand","desert",           "desert",          "desert",           "desert",          "desert",           "desert"],
+		["field",    "field",    "field",    "field",         "desert",        "desert",          "desert",          "desert",          "desert",           "desert",          "water",            "water",           "water",            "water"],
+		["water",    "water",    "field",    "water",         "water",         "water",           "desert",          "desert",          "water",            "water",           "water",            "water",           "water",            "water"],
 	]
 	var merge_variants := [
 		[0, 1, 0, 2, 0, 0, 1, 0, 3, 1, 2, 0, 3, 0],
@@ -369,6 +366,63 @@ static func create_debug_gallery() -> GameState:
 		var drt := s.get_tile(drs["pos"])
 		if drt != null:
 			drt.resource = drs["res"]
+
+	# === ZONE E: DESERT CITIES & BURNING SIEGE SHOWCASE (Rows 21..24) ===
+	for ry in range(21, 25):
+		for rx in range(14):
+			var dt := s.get_tile(Vector2i(rx, ry))
+			if dt != null:
+				dt.terrain = "desert"
+				dt.variant = (rx * 3 + ry * 5) % 4
+
+	# Row 22: Sand Village + Desert Cities L1..L5 + Desert Walled L3
+	s.get_tile(Vector2i(0, 22)).is_village = true
+	var desert_city_specs := [
+		{ "pos": Vector2i(2, 22),  "name": "Desert L1",  "lv": 1, "wall": false },
+		{ "pos": Vector2i(4, 22),  "name": "Desert L2",  "lv": 2, "wall": false },
+		{ "pos": Vector2i(6, 22),  "name": "Desert L3",  "lv": 3, "wall": false },
+		{ "pos": Vector2i(8, 22),  "name": "Desert L4",  "lv": 4, "wall": false },
+		{ "pos": Vector2i(10, 22), "name": "Desert L5",  "lv": 5, "wall": false },
+		{ "pos": Vector2i(12, 22), "name": "D-Wall L3",  "lv": 3, "wall": true },
+		{ "pos": Vector2i(0, 24),  "name": "D-Wall L4",  "lv": 4, "wall": true },
+		{ "pos": Vector2i(2, 24),  "name": "D-Wall L5",  "lv": 5, "wall": true },
+	]
+	for dcs in desert_city_specs:
+		var dc := CitySim.new()
+		dc.name = dcs["name"]
+		dc.owner_tribe_id = 0
+		dc.pos = dcs["pos"]
+		dc.level = dcs["lv"]
+		dc.has_wall = dcs["wall"]
+		dc.is_desert = true
+		dc.border_radius = 0
+		s.add_city(dc)
+
+	# Row 24 (Cols 5..13): Live Burning Desert Siege Showcase (6 Hz animated sheets)
+	s.get_tile(Vector2i(5, 24)).is_village = true
+	var u_burn_v := UnitSim.create_playable(0, 0, "warrior", Vector2i(5, 24))
+	u_burn_v.facing_dir = 0
+	s.add_unit(u_burn_v)
+
+	var burn_desert_specs := [
+		{ "pos": Vector2i(7, 24),  "name": "Siege D-L2",    "lv": 2, "wall": false },
+		{ "pos": Vector2i(9, 24),  "name": "Siege D-Wall3", "lv": 3, "wall": true },
+		{ "pos": Vector2i(11, 24), "name": "Siege D-Wall4", "lv": 4, "wall": true },
+		{ "pos": Vector2i(13, 24), "name": "Siege D-Wall5", "lv": 5, "wall": true },
+	]
+	for bds in burn_desert_specs:
+		var bc := CitySim.new()
+		bc.name = bds["name"]
+		bc.owner_tribe_id = 1
+		bc.pos = bds["pos"]
+		bc.level = bds["lv"]
+		bc.has_wall = bds["wall"]
+		bc.is_desert = true
+		bc.border_radius = 0
+		s.add_city(bc)
+		var bu := UnitSim.create_playable(0, 0, "warrior", bds["pos"])
+		bu.facing_dir = 0
+		s.add_unit(bu)
 
 	# Keep the 2x2 Fog showcase tiles unrevealed even after cities/units were placed
 	for dy in range(2):

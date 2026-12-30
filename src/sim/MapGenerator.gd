@@ -2,16 +2,16 @@ class_name MapGenerator
 extends RefCounted
 
 const TRIBE_CONFIGS := [
-	{ "name": "Azure Vanguard", "color": "blue", "capital": "Aurelia" },
-	{ "name": "Crimson Pact", "color": "red", "capital": "Cinderkeep" },
-	{ "name": "Gilded Order", "color": "amber", "capital": "Sunspire" },
-	{ "name": "Verdant Tide", "color": "teal", "capital": "Tidehaven" },
+	{ "name": "Azure Vanguard", "color": "blue", "capital": "Aurelia", "biome": "forest" },
+	{ "name": "Crimson Pact", "color": "red", "capital": "Cinderkeep", "biome": "forest" },
+	{ "name": "Sunblade Sultanate", "color": "amber", "capital": "Sunspire", "biome": "desert" },
+	{ "name": "Verdant Tide", "color": "teal", "capital": "Tidehaven", "biome": "forest" },
 ]
 
 const ORTHO_DIRS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
 
 
-static func generate_match(grid_size: int = 14, mode: String = "domination", seed_val: int = 1337, hotseat: bool = false, num_tribes: int = 2) -> GameState:
+static func generate_match(grid_size: int = 14, mode: String = "domination", seed_val: int = 1337, hotseat: bool = false, num_tribes: int = 2, player_color: String = "blue") -> GameState:
 	GameData.ensure_loaded()
 	var s := GameState.new()
 	s.mode = mode
@@ -24,10 +24,21 @@ static func generate_match(grid_size: int = 14, mode: String = "domination", see
 	rng.seed = seed_val
 	var count := grid_size * grid_size
 
-	# 1. Create Tribes
+	# 1. Create Tribes (Tribe 0 = chosen player faction, remaining slots filled by other houses)
 	var tribe_count := 1 if mode == "perfection" else clampi(num_tribes, 2, 4)
+	var ordered_cfgs: Array[Dictionary] = []
+	for cfg: Dictionary in TRIBE_CONFIGS:
+		if str(cfg["color"]) == player_color:
+			ordered_cfgs.append(cfg)
+			break
+	for cfg: Dictionary in TRIBE_CONFIGS:
+		if str(cfg["color"]) != player_color and ordered_cfgs.size() < tribe_count:
+			ordered_cfgs.append(cfg)
+	while ordered_cfgs.size() < tribe_count:
+		ordered_cfgs.append(TRIBE_CONFIGS[ordered_cfgs.size() % TRIBE_CONFIGS.size()])
+
 	for i in range(tribe_count):
-		var cfg: Dictionary = TRIBE_CONFIGS[i]
+		var cfg: Dictionary = ordered_cfgs[i]
 		var tr := TribeSim.new()
 		tr.id = i
 		tr.name = cfg["name"]
@@ -152,7 +163,20 @@ static func generate_match(grid_size: int = 14, mode: String = "domination", see
 			# Smooth low-frequency biome value: <0.43 Forest, 0.43..0.57 Transition, >0.57 Desert
 			var bn := _fbm(float(x), float(y), biome_scale, biome_seed)
 			var grad := clampf(centered.dot(grad_dir) / maxf(1.0, half * 1.6), -0.5, 0.5) * 0.36
-			biome_field[idx] = clampf(bn * 0.78 + 0.11 + grad, 0.0, 1.0)
+			var bv := clampf(bn * 0.78 + 0.11 + grad, 0.0, 1.0)
+			# Pull biome smoothly around each tribe's spawn so every faction inhabits its homeland!
+			var biome_rad := maxf(3.2, float(grid_size) * 0.28)
+			var biome_rad_sq := biome_rad * biome_rad
+			var best_w := 0.0
+			var best_target := bv
+			for ti in range(tribe_count):
+				var anc := spawn_anchors[ti]
+				var d2 := pf.distance_squared_to(Vector2(float(anc.x), float(anc.y)))
+				var w := exp(-d2 / biome_rad_sq)
+				if w > best_w:
+					best_w = w
+					best_target = 0.84 if str(ordered_cfgs[ti].get("biome", "forest")) == "desert" else 0.16
+			biome_field[idx] = clampf(lerpf(bv, best_target, clampf(best_w * 0.92, 0.0, 0.92)), 0.0, 1.0)
 
 	# Keep spawn anchor tiles themselves solid land before smoothing
 	for anc in spawn_anchors:
@@ -244,18 +268,20 @@ static func generate_match(grid_size: int = 14, mode: String = "domination", see
 			# Populate natural resources (unified IDs; desert visuals auto-swap via TileDataSim!)
 			_populate_tile_resource(t, rng)
 
-	# 7. Guarantee every capital sits safely on solid land with biome-matched starting resources
+	# 7. Guarantee every capital sits safely on solid land with faction-matched homeland biome & resources
 	for i in range(tribe_count):
 		var anchor := spawn_anchors[i]
-		var is_desert_start := biome_field[anchor.y * grid_size + anchor.x] >= 0.50
+		var cfg: Dictionary = ordered_cfgs[i]
+		var is_desert_start := str(cfg.get("biome", "forest")) == "desert"
 		_clear_safe_starting_ring(s, anchor, rng, is_desert_start)
 
 		var cap := CitySim.new()
-		cap.name = TRIBE_CONFIGS[i]["capital"]
+		cap.name = cfg["capital"]
 		cap.owner_tribe_id = i
 		cap.pos = anchor
 		cap.level = 1
 		cap.is_capital = true
+		cap.is_desert = is_desert_start
 		s.add_city(cap)
 
 		var w := UnitSim.create_playable(0, i, "warrior", anchor, cap.id)
@@ -265,32 +291,7 @@ static func generate_match(grid_size: int = 14, mode: String = "domination", see
 			var sc := UnitSim.create_playable(0, i, "scout", scout_pos, -1)
 			s.add_unit(sc)
 
-	# 8. Convert land edges touching water into matching biome coastlines (beach / desert_beach)
-	for y in range(grid_size):
-		for x in range(grid_size):
-			var p := Vector2i(x, y)
-			var t := s.get_tile(p)
-			if t.terrain in ["water", "ice", "cracked_ice", "void", "desert_void", "mountain", "desert_mountain"]:
-				continue
-			if s.get_city_at(p) != null:
-				continue
-			# Don't erase guaranteed starting-ring resources on turn 1
-			var near_cap := _too_close_to_cities(s, p, 2)
-			if near_cap and t.resource != "":
-				continue
-			var touches_water := false
-			for d: Vector2i in ORTHO_DIRS:
-				var nt := s.get_tile(p + d)
-				if nt != null and nt.terrain == "water":
-					touches_water = true
-					break
-			if touches_water:
-				var is_desert_coast := biome_field[y * grid_size + x] >= 0.50 or t.is_desert_terrain()
-				t.terrain = "desert_beach" if is_desert_coast else "beach"
-				if t.resource in ["crop", "animal"]:
-					t.resource = ""
-
-	# 9. Populate fish richly along coasts (so Ports & Fishing feel immediately rewarding!)
+	# 8. Populate fish richly along coasts (so Ports & Fishing feel immediately rewarding!)
 	for y in range(grid_size):
 		for x in range(grid_size):
 			var p := Vector2i(x, y)

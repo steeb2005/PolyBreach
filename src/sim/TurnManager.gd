@@ -1,6 +1,38 @@
 class_name TurnManager
 extends RefCounted
 
+const FOREST_CITY_NAMES: Array[String] = [
+	"Alderford", "Briarwick", "Oakhold", "Thornvale", "Millbrook",
+	"Highwatch", "Redmire", "Stonegate", "Ashford", "Mossglen",
+	"Ravenwood", "Ironford", "Greenfall", "Westmarch", "Deepwell",
+	"Willowby", "Pinecrest", "Larkspur", "Bramble", "Goldfield",
+	"Hearth", "Crowhurst", "Dunmore", "Elderglen", "Frostwick",
+	"Hartwell", "Kingsley", "Oakhaven", "Windmere", "Foxglove",
+]
+
+const DESERT_CITY_NAMES: Array[String] = [
+	"Qadir", "Al-Safa", "Sandspring", "Sunspire", "Mirage",
+	"Kharun", "Zafirah", "Dunehaven", "Oasira", "Saffron",
+	"Golddune", "Tamarisk", "Kadesh", "Palmyrah", "Dar-Sun",
+	"Amberwell", "Shalimar", "Basra", "Sirocco", "El-Noor",
+	"Arakis", "Dakhla", "Luxoria", "Petrah", "Rihana",
+	"Sahira", "Solara", "Tassili", "Wadi-Zin", "Zahara",
+]
+
+
+static func _pick_random_village_name(state: GameState, is_desert: bool) -> String:
+	var pool: Array[String] = DESERT_CITY_NAMES if is_desert else FOREST_CITY_NAMES
+	var used: Dictionary = {}
+	for c in state.cities:
+		used[c.name] = true
+	var available: Array[String] = []
+	for nm in pool:
+		if not used.has(nm):
+			available.append(nm)
+	if not available.is_empty():
+		return available[state.next_rand_int(available.size())]
+	return "%s %d" % [pool[state.next_rand_int(pool.size())], state.next_city_id]
+
 
 static func start_tribe_turn(state: GameState, tribe_id: int, events: Array[SimEvent]) -> void:
 	state.active_tribe_id = tribe_id
@@ -52,12 +84,14 @@ static func move_unit(state: GameState, unit_id: int, target_pos: Vector2i, even
 	u.face_toward(target_pos - old_pos)
 	u.pos = target_pos
 	u.moved_distance += dist
+	var is_skirmisher_move := false
 	if u.acted_this_turn and u.has_skirmisher_escape():
 		u.escape_used = true
+		is_skirmisher_move = true
 	else:
 		u.moved_this_turn = true
 
-	events.append(SimEvent.make("MOVE", old_pos, target_pos, dist, "move", "", u.id))
+	events.append(SimEvent.make("MOVE", old_pos, target_pos, dist, "skirmisher_dash" if is_skirmisher_move else "move", "", u.id))
 	var newly_revealed := state.reveal_fog(u.tribe_id, u.pos, state.get_effective_vision(u))
 	var discovered := newly_revealed > 0
 
@@ -154,6 +188,8 @@ static func standard_attack(state: GameState, attacker_id: int, target_pos: Vect
 			DisplacementResolver.kill_unit(state, atk_u, def_u.tribe_id, events, false, def_u)
 
 	atk_u.acted_this_turn = true
+	if atk_u.alive and atk_u.has_skirmisher_escape() and not atk_u.escape_used:
+		events.append(SimEvent.make("VFX", atk_u.pos, atk_u.pos, 0, "skirmisher_ready", "Hit & Run!", atk_u.id))
 	return true
 
 
@@ -171,7 +207,8 @@ static func _auto_capture_held_sites(state: GameState, tribe_id: int, events: Ar
 		if tile.is_village and city == null:
 			tile.is_village = false
 			var new_city := CitySim.new()
-			new_city.name = "Outpost %d" % state.next_city_id
+			new_city.is_desert = tile.terrain == "desert"
+			new_city.name = _pick_random_village_name(state, new_city.is_desert)
 			new_city.owner_tribe_id = tr.id
 			new_city.pos = u.pos
 			new_city.level = 1

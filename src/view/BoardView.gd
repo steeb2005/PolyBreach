@@ -39,7 +39,15 @@ var _static_layer: Node2D
 var _siege_layer: Node2D
 var _red_outline_layer: Node2D
 var _dynamic_layer: Node2D
+var _afterimage_layer: Node2D
+var _flash_layer: Node2D
 var _ui_badge_layer: Node2D
+var _city_label_layer: Node2D
+var _city_label_entries: Array[Dictionary] = []
+var _font_city: Font = null
+var _afterimages: Array[Dictionary] = []
+var _white_flashes: Array[Dictionary] = []
+var _frozen_delays: Dictionary = {} # unit_id -> remaining seconds before showing unit_frozen_4dir.png
 
 const UNIT_SHEET_SCALE: float = 0.64
 const UNIT_STRIP_SCALE: float = 0.64
@@ -52,7 +60,7 @@ const IDLE_DYN_INTERVAL: float = 0.16 # ~6 FPS for fire/idle sheet frames; 60 FP
 const FACTION_BORDER_COLORS := {
 	"blue": Color("5cc2ff"),
 	"red": Color("ff5252"),
-	"amber": Color("ffca47"),
+	"amber": Color("ffe135"),
 	"teal": Color("47e6c9"),
 }
 
@@ -61,6 +69,7 @@ func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	# Compact built-in font for tiny 7-8px world-space HP/City pips (zero TTF glyph-atlas churn on zoom!)
 	_font_world = ThemeDB.fallback_font
+	_font_city = UiTheme.font_bold()
 
 	_static_layer = Node2D.new()
 	_static_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -82,16 +91,43 @@ func _ready() -> void:
 	_red_outline_layer.draw.connect(_draw_red_outlines)
 	add_child(_red_outline_layer)
 
+	_afterimage_layer = Node2D.new()
+	_afterimage_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var ash := Shader.new()
+	ash.code = "shader_type canvas_item;\nvoid fragment() {\n\tvec4 tex = texture(TEXTURE, UV);\n\tCOLOR = vec4(0.36, 0.90, 0.49, tex.a * COLOR.a);\n}\n"
+	var amat := ShaderMaterial.new()
+	amat.shader = ash
+	_afterimage_layer.material = amat
+	_afterimage_layer.draw.connect(_draw_afterimages)
+	add_child(_afterimage_layer)
+
 	_dynamic_layer = Node2D.new()
 	_dynamic_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_dynamic_layer.draw.connect(_draw_dynamic_entities)
 	add_child(_dynamic_layer)
+
+	_flash_layer = Node2D.new()
+	_flash_layer.z_index = 1
+	_flash_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var fsh := Shader.new()
+	fsh.code = "shader_type canvas_item;\nvoid fragment() {\n\tvec4 tex = texture(TEXTURE, UV);\n\tCOLOR = vec4(COLOR.rgb, tex.a * COLOR.a);\n}\n"
+	var fmat := ShaderMaterial.new()
+	fmat.shader = fsh
+	_flash_layer.material = fmat
+	_flash_layer.draw.connect(_draw_white_flashes)
+	add_child(_flash_layer)
 
 	_ui_badge_layer = Node2D.new()
 	_ui_badge_layer.z_index = 2
 	_ui_badge_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_ui_badge_layer.draw.connect(_draw_world_badges)
 	add_child(_ui_badge_layer)
+
+	_city_label_layer = Node2D.new()
+	_city_label_layer.z_index = 3
+	_city_label_layer.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_city_label_layer.draw.connect(_draw_city_labels)
+	add_child(_city_label_layer)
 
 
 func mark_dirty() -> void:
@@ -107,6 +143,77 @@ func mark_dirty() -> void:
 		_dynamic_layer.queue_redraw()
 	if _ui_badge_layer != null:
 		_ui_badge_layer.queue_redraw()
+	if _city_label_layer != null:
+		_city_label_layer.queue_redraw()
+
+
+func spawn_emerald_afterimages(unit_id: int, from_cell: Vector2i, to_cell: Vector2i) -> void:
+	if state == null or unit_id < 0 or _afterimage_layer == null:
+		return
+	var u := state.get_unit_by_id(unit_id)
+	if u == null:
+		return
+	var info := _get_unit_draw_info(u)
+	if info.is_empty():
+		return
+	var base_dst: Rect2 = info["dst"]
+	var p_from := IsoGrid.grid_to_diamond_center(from_cell)
+	var p_to := IsoGrid.grid_to_diamond_center(to_cell)
+	var delta_px := p_from - p_to
+	var fracs: Array[float] = [0.85, 0.56, 0.28]
+	for i in range(fracs.size()):
+		var g_dst := Rect2(base_dst.position + delta_px * fracs[i], base_dst.size)
+		_afterimages.append({
+			"tex": info["tex"],
+			"dst": g_dst,
+			"src": info["src"],
+			"t": -float(i) * 0.045,
+			"dur": 0.34,
+			"alpha": 0.72 - float(i) * 0.14,
+		})
+	_afterimage_layer.queue_redraw()
+
+
+func _draw_afterimages() -> void:
+	for ai in _afterimages:
+		var tc := float(ai["t"])
+		if tc < 0.0:
+			continue
+		var prog := clampf(tc / float(ai["dur"]), 0.0, 1.0)
+		var a := float(ai["alpha"]) * (1.0 - prog)
+		_afterimage_layer.draw_texture_rect_region(ai["tex"], ai["dst"], ai["src"], Color(1.0, 1.0, 1.0, a))
+
+
+func delay_frozen_visual(unit_id: int, delay: float = 0.36) -> void:
+	if unit_id < 0:
+		return
+	_frozen_delays[unit_id] = delay
+	_dynamic_layer.queue_redraw()
+
+
+func trigger_white_flash(unit_id: int, dur: float = 0.095, col: Color = Color(0.95, 1.0, 1.0, 1.0)) -> void:
+	if state == null or unit_id < 0 or _flash_layer == null:
+		return
+	var u := state.get_unit_by_id(unit_id)
+	if u == null:
+		return
+	var info := _get_unit_draw_info(u)
+	if info.is_empty():
+		return
+	_white_flashes.append({
+		"tex": info["tex"],
+		"dst": info["dst"],
+		"src": info["src"],
+		"col": col,
+		"t": 0.0,
+		"dur": dur,
+	})
+	_flash_layer.queue_redraw()
+
+
+func _draw_white_flashes() -> void:
+	for wf in _white_flashes:
+		_flash_layer.draw_texture_rect_region(wf["tex"], wf["dst"], wf["src"], wf.get("col", Color(0.95, 1.0, 1.0, 1.0)))
 
 
 func trigger_unit_anim(unit_id: int, kind: String, dur: float = 0.48) -> void:
@@ -226,6 +333,27 @@ func _process(delta: float) -> void:
 				done_fog.append(cell)
 		for cell: Vector2i in done_fog:
 			_fog_clear_anims.erase(cell)
+	if not _afterimages.is_empty():
+		for i in range(_afterimages.size() - 1, -1, -1):
+			_afterimages[i]["t"] += delta
+			if _afterimages[i]["t"] >= _afterimages[i]["dur"]:
+				_afterimages.remove_at(i)
+		_afterimage_layer.queue_redraw()
+	if not _frozen_delays.is_empty():
+		animating = true
+		var done_fd: Array[int] = []
+		for uid in _frozen_delays.keys():
+			_frozen_delays[uid] = float(_frozen_delays[uid]) - delta
+			if float(_frozen_delays[uid]) <= 0.0:
+				done_fd.append(uid)
+		for uid in done_fd:
+			_frozen_delays.erase(uid)
+	if not _white_flashes.is_empty():
+		for i in range(_white_flashes.size() - 1, -1, -1):
+			_white_flashes[i]["t"] += delta
+			if _white_flashes[i]["t"] >= _white_flashes[i]["dur"]:
+				_white_flashes.remove_at(i)
+		_flash_layer.queue_redraw()
 	if not _unit_anims.is_empty():
 		animating = true
 		var expired: Array[int] = []
@@ -345,7 +473,7 @@ func _draw_static_board() -> void:
 
 			var city: CitySim = city_by_pos.get(cell, null)
 			var is_capturing := _is_site_being_captured(cell, city, tile)
-			var burning_sheet: Texture2D = _get_burning_city_sheet(city) if is_capturing else null
+			var burning_sheet: Texture2D = _get_burning_city_sheet(city, tile) if is_capturing else null
 			if burning_sheet != null:
 				_burning_city_entries.append({ "origin": origin, "sheet": burning_sheet })
 			else:
@@ -490,10 +618,11 @@ func _draw_dynamic_entities() -> void:
 		var mod := Color.WHITE
 		if not u.is_mob and u.tribe_id == state.active_tribe_id and u.acted_this_turn and not u.can_move():
 			mod = Color(0.72, 0.74, 0.80, 1.0)
-		if u.frozen:
+		var show_frozen := u.frozen and not _frozen_delays.has(u.id)
+		if show_frozen:
 			mod = Color(0.65, 0.92, 1.0, 1.0)
 		_dynamic_layer.draw_texture_rect_region(draw_info["tex"], draw_info["dst"], draw_info["src"], mod)
-		if u.frozen:
+		if show_frozen:
 			var ice_tex := _get_tex("vfx/unit_frozen_4dir.png")
 			if ice_tex != null:
 				var f_dir := clampi(u.facing_dir, 0, 3)
@@ -601,7 +730,7 @@ func _draw_world_badges() -> void:
 		hp_labels.append({ "pos": bar_pos + Vector2(-2, 11.5), "w": bar_w + 4.0, "txt": ("★" + str(uhp)) if u.is_veteran else str(uhp) })
 
 	# Pass B: Compact Gothic City Banners (mini nameplate + full-width golden population pips)
-	var city_labels: Array[Dictionary] = []
+	_city_label_entries.clear()
 	for city in state.cities:
 		if not state.is_tile_revealed(viewer_tribe_id, city.pos):
 			continue
@@ -613,29 +742,31 @@ func _draw_world_badges() -> void:
 		var needed := maxi(1, city.pop_needed_for_next_level())
 		var cur_pop := clampi(city.population, 0, needed)
 		var short_name := city.name
-		if short_name.length() > 8:
-			short_name = short_name.substr(0, 7) + "."
-		var title_txt := "%s·L%d" % [short_name, city.level]
+		if short_name.length() > 12:
+			short_name = short_name.substr(0, 11) + "…"
+		var title_txt := "%s · L%d" % [short_name, city.level]
 		if has_pending:
-			title_txt = "%s·UP!" % short_name
+			title_txt = "%s · UP!" % short_name
 
-		var txt_w := _font_world.get_string_size(title_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 7).x if _font_world != null else 38.0
-		var bw := clampf(ceilf(txt_w) + 12.0, 38.0, 56.0)
-		var bh := 13.0
-		var y_off := 20.0 if occupied_cells.has(city.pos) else 8.0
+		var font_use := _font_city if _font_city != null else _font_world
+		# Measure at 2x font size (11px) rendered at 0.5x scale (5.5px world height): razor-sharp yet compact inside tile!
+		var txt_w := (font_use.get_string_size(title_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x * 0.5) if font_use != null else 30.0
+		var bw := clampf(ceilf(txt_w) + 8.0, 34.0, 62.0)
+		var bh := 11.5
+		var y_off := 19.0 if occupied_cells.has(city.pos) else 8.0
 		var pos := Vector2(dc.x - bw * 0.5, dc.y + y_off).round()
 		var border_col := UiTheme.COL_GOLD if has_pending else UiTheme.COL_BRASS
 
 		_ui_badge_layer.draw_rect(Rect2(pos - Vector2(1, 1), Vector2(bw + 2, bh + 2)), UiTheme.COL_INK, true)
-		_ui_badge_layer.draw_rect(Rect2(pos, Vector2(bw, bh)), Color(0.09, 0.07, 0.13, 0.92), true)
+		_ui_badge_layer.draw_rect(Rect2(pos, Vector2(bw, bh)), Color(0.09, 0.07, 0.13, 0.94), true)
 		_ui_badge_layer.draw_rect(Rect2(pos, Vector2(bw, bh)), border_col, false, 1.0)
 		_ui_badge_layer.draw_rect(Rect2(pos + Vector2(1, 1), Vector2(2, bh - 2)), accent, true)
 
 		# Full-width micro segmented golden population pips (instant progress read, zero extra height!)
 		var pip_area_x := pos.x + 4.0
-		var pip_area_y := pos.y + 9.0
+		var pip_area_y := pos.y + 8.5
 		var pip_area_w := bw - 6.0
-		var pip_h := 2.5
+		var pip_h := 2.0
 		var gap := 1.0
 		var pip_w := maxf(2.0, (pip_area_w - gap * float(needed - 1)) / float(needed))
 
@@ -646,15 +777,32 @@ func _draw_world_badges() -> void:
 			if filled:
 				_ui_badge_layer.draw_rect(Rect2(px, pip_area_y, pip_w, 1.0), Color("fff3b8"), true)
 
-		city_labels.append({ "pos": pos + Vector2(3.0, 7.5), "w": bw - 4.0, "txt": title_txt, "col": UiTheme.COL_GOLD if has_pending else UiTheme.COL_CREAM, "sz": 7 })
+		_city_label_entries.append({
+			"pos": pos + Vector2(3.0, 6.8),
+			"w": (bw - 4.0) * 2.0,
+			"txt": title_txt,
+			"col": UiTheme.COL_GOLD if has_pending else UiTheme.COL_CREAM,
+		})
 
-	# Pass C: Single batched text pass using compact fallback_font (zero TTF rasterizer overhead!)
+	# Pass C: Single batched text pass for HP numbers (compact fallback_font)
 	if _font_world != null:
 		for hl in hp_labels:
 			_ui_badge_layer.draw_string_outline(_font_world, hl["pos"], hl["txt"], HORIZONTAL_ALIGNMENT_CENTER, hl["w"], 9, 3, UiTheme.COL_INK)
 			_ui_badge_layer.draw_string(_font_world, hl["pos"], hl["txt"], HORIZONTAL_ALIGNMENT_CENTER, hl["w"], 9, Color.WHITE)
-		for cl in city_labels:
-			_ui_badge_layer.draw_string(_font_world, cl["pos"], cl["txt"], HORIZONTAL_ALIGNMENT_CENTER, cl["w"], cl["sz"], cl["col"])
+	if _city_label_layer != null:
+		_city_label_layer.queue_redraw()
+
+
+func _draw_city_labels() -> void:
+	var font_use := _font_city if _font_city != null else _font_world
+	if font_use == null or _city_label_entries.is_empty():
+		return
+	for cl in _city_label_entries:
+		var p: Vector2 = cl["pos"]
+		_city_label_layer.draw_set_transform(p, 0.0, Vector2(0.5, 0.5))
+		_city_label_layer.draw_string_outline(font_use, Vector2.ZERO, cl["txt"], HORIZONTAL_ALIGNMENT_CENTER, cl["w"], 11, 3, UiTheme.COL_INK)
+		_city_label_layer.draw_string(font_use, Vector2.ZERO, cl["txt"], HORIZONTAL_ALIGNMENT_CENTER, cl["w"], 11, cl["col"])
+	_city_label_layer.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _get_unit_foot(u: UnitSim) -> Vector2:
@@ -816,10 +964,11 @@ func _get_watercraft_type(u: UnitSim, tr: TribeSim, active_anim: Dictionary) -> 
 
 
 func _get_city_tex(city: CitySim) -> Texture2D:
+	var prefix := "desert_city" if city.is_desert else "city"
 	var lvl := clampi(city.level, 1, 5)
 	if city.has_wall and lvl >= 3:
-		return _get_tex("structures/city_l%d_walled.png" % lvl)
-	return _get_tex("structures/city_l%d.png" % lvl)
+		return _get_tex("structures/%s_l%d_walled.png" % [prefix, lvl])
+	return _get_tex("structures/%s_l%d.png" % [prefix, lvl])
 
 
 func _is_site_being_captured(cell: Vector2i, city: CitySim, tile: TileDataSim) -> bool:
@@ -833,15 +982,19 @@ func _is_site_being_captured(cell: Vector2i, city: CitySim, tile: TileDataSim) -
 	return false
 
 
-func _get_burning_city_sheet(city: CitySim) -> Texture2D:
+func _get_burning_city_sheet(city: CitySim, tile: TileDataSim = null) -> Texture2D:
+	var use_desert := city.is_desert if city != null else (tile != null and tile.terrain == "desert")
+	var prefix := "desert_city" if use_desert else "city"
 	if city == null:
-		return _get_tex("structures/city_l1_burning_sheet.png")
+		return _get_tex("structures/%s_l1_burning_sheet.png" % prefix)
 	var lvl := clampi(city.level, 1, 5)
 	if city.has_wall and lvl >= 3:
-		return _get_tex("structures/city_l%d_walled_burning_sheet.png" % lvl)
+		return _get_tex("structures/%s_l%d_walled_burning_sheet.png" % [prefix, lvl])
 	if lvl >= 5:
+		if use_desert:
+			return _get_tex("structures/desert_city_l5_burning_sheet.png")
 		return _get_tex("structures/city_l4_burning_sheet.png")
-	return _get_tex("structures/city_l%d_burning_sheet.png" % lvl)
+	return _get_tex("structures/%s_l%d_burning_sheet.png" % [prefix, lvl])
 
 
 func _get_terrain_tex(tile: TileDataSim, fire_frame: int, water_frame: int) -> Texture2D:
@@ -855,9 +1008,7 @@ func _get_terrain_tex(tile: TileDataSim, fire_frame: int, water_frame: int) -> T
 		"desert_mountain": return _get_tex("tiles/desert_mountain_%d.png" % (tile.variant % 2))
 		"desert_quicksand": return _get_tex("tiles/desert_quicksand_0.png")
 		"desert_void": return _get_tex("tiles/desert_void_0.png")
-		"desert_beach": return _get_tex("tiles/desert_beach_%d.png" % _get_beach_dir_variant(tile))
 		"water": return _get_tex("tiles/water_%d.png" % water_frame)
-		"beach": return _get_tex("tiles/beach_%d.png" % _get_beach_dir_variant(tile))
 		_: return _get_tex("tiles/%s_0.png" % tile.terrain)
 
 
@@ -884,21 +1035,6 @@ func _get_field_variant(tile: TileDataSim) -> int:
 	if h < 84: return 3  # yellow/cream wildflowers
 	if h < 93: return 4  # pink/blue wildflowers
 	return 5             # rare pebble accent
-
-
-func _get_beach_dir_variant(tile: TileDataSim) -> int:
-	# Orient coastline automatically toward adjacent Water first (0=SE/+x, 1=SW/+y, 2=NW/-x, 3=NE/-y)
-	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
-	for i in range(4):
-		var nt := state.get_tile(tile.pos + dirs[i])
-		if nt != null and nt.terrain == "water":
-			return i
-	# Fallback to frozen water if adjacent water turned to ice
-	for i in range(4):
-		var nt := state.get_tile(tile.pos + dirs[i])
-		if nt != null and nt.terrain in ["ice", "cracked_ice"]:
-			return i
-	return tile.variant % 4
 
 
 func _get_building_tex(tile: TileDataSim) -> Texture2D:

@@ -145,6 +145,22 @@ func _test_relic_abilities_and_preview() -> void:
 	assert_eq(m1.hp, 9, "m1 took 1 Bump dmg")
 	assert_eq(m2.hp, 9, "m2 took 1 Bump dmg")
 
+	# Judgment Crest & Judgment Drop: ranged sky strike (can target enemies, caster stays put, no self-push)
+	for aid_kind: String in ["judgment_crest", "judgment_drop"]:
+		var sj := _make_basic_state()
+		var ju := sj.add_unit(UnitSim.create_playable(0, 0, "swordsman" if aid_kind == "judgment_drop" else "warrior", Vector2i(3, 3)))
+		ju.is_awakened = true
+		ju.relic_id = "" if aid_kind == "judgment_drop" else "judgment_crest"
+		var j_center := sj.add_unit(UnitSim.create_mob(0, "dire_boar", Vector2i(4, 3)))
+		var j_side := sj.add_unit(UnitSim.create_mob(0, "dire_boar", Vector2i(5, 3)))
+		var j_hp := j_center.hp
+		var j_ev: Array[SimEvent] = []
+		assert_true(AbilityResolver.get_valid_targets(sj, ju).has(Vector2i(4, 3)), "%s can target occupied enemy tile" % aid_kind)
+		assert_true(AbilityResolver.execute_ability(sj, ju, Vector2i(4, 3), j_ev), "%s executed at range 1" % aid_kind)
+		assert_eq(ju.pos, Vector2i(3, 3), "%s caster stays on own tile (no jump, no self-push)" % aid_kind)
+		assert_eq(j_center.hp, j_hp - 2, "%s deals 2 flat dmg at center" % aid_kind)
+		assert_eq(j_side.pos, Vector2i(6, 3), "%s pushes adjacent enemy outward" % aid_kind)
+
 
 func _test_economy_tech_and_relic_drop() -> void:
 	var s := _make_basic_state()
@@ -289,7 +305,32 @@ func _test_auto_capture_on_next_turn() -> void:
 	s.turn = 2
 	TurnManager.start_tribe_turn(s, 0, ev)
 	assert_true(not s.get_tile(Vector2i(2, 2)).is_village, "Village converted on next turn start")
-	assert_true(s.get_city_at(Vector2i(2, 2)) != null and s.get_city_at(Vector2i(2, 2)).owner_tribe_id == 0, "Founded city belongs to holder")
+	var founded := s.get_city_at(Vector2i(2, 2))
+	assert_true(founded != null and founded.owner_tribe_id == 0, "Founded city belongs to holder")
+	assert_true(founded != null and not founded.is_desert, "Field village does NOT become a desert city")
+	assert_true(founded != null and not founded.name.begins_with("Outpost"), "Claimed village gets a random name (got: %s)" % founded.name)
+
+	# 1b. Sand-tile village auto-captures as a desert city (and clone preserves is_desert + unique name)
+	var sand_t := s.get_tile(Vector2i(4, 2))
+	sand_t.terrain = "desert"
+	sand_t.is_village = true
+	var u_sand := s.add_unit(UnitSim.create_playable(0, 0, "warrior", Vector2i(4, 2)))
+	s.turn = 2
+	TurnManager.start_tribe_turn(s, 0, ev)
+	var desert_city := s.get_city_at(Vector2i(4, 2))
+	assert_true(desert_city != null and desert_city.is_desert, "Sand-tile village becomes a desert city")
+	assert_true(desert_city.clone().is_desert, "CitySim.clone() preserves is_desert")
+	assert_true(desert_city.name != founded.name and not desert_city.name.begins_with("Outpost"), "Desert village gets unique desert name (got: %s)" % desert_city.name)
+	assert_true(u_sand != null, "Sand-tile capturer exists")
+
+	# 1c. Enemy capturing a claimed village preserves its permanent name!
+	var orig_name := founded.name
+	var enemy_cap := s.add_unit(UnitSim.create_playable(0, 1, "warrior", Vector2i(2, 2)))
+	s.turn = 3
+	TurnManager.start_tribe_turn(s, 1, ev)
+	assert_eq(founded.owner_tribe_id, 1, "Enemy captured claimed village")
+	assert_eq(founded.name, orig_name, "City keeps its permanent name after enemy capture")
+	enemy_cap.alive = false
 
 	# 2. Enemy city auto-captures if attacker survives until next turn
 	var ec := CitySim.new()
@@ -380,6 +421,18 @@ func _test_map_gen_and_ai_soak() -> void:
 	var s := MapGenerator.generate_match(14, "domination", 4242, false, 2)
 	assert_eq(s.tribes.size(), 2, "MapGenerator created 2 tribes")
 	assert_eq(s.cities.size(), 2, "MapGenerator placed 2 starting capitals")
+	for cap in s.cities:
+		assert_true(not cap.is_desert, "Forest/field starting capitals remain non-desert")
+	# Player choosing Sunblade Sultanate ("amber") spawns on a desert homeland with desert capital
+	var sd := MapGenerator.generate_match(18, "domination", 4242, false, 3, "amber")
+	assert_eq(sd.get_tribe(0).faction_color, "amber", "Chosen amber faction assigned to Tribe 0")
+	assert_eq(sd.get_tribe(0).name, "Sunblade Sultanate", "Amber tribe named Sunblade Sultanate")
+	var sun_cap := sd.get_tribe_cities(0)[0]
+	assert_true(sun_cap.is_desert, "Sunblade Sultanate capital spawns as desert city")
+	assert_eq(sd.get_tile(sun_cap.pos).terrain, "desert", "Sunblade Sultanate capital sits on desert tile")
+	var blue_cap := sd.get_tribe_cities(1)[0]
+	assert_true(not blue_cap.is_desert, "Non-desert rival capital stays non-desert")
+	assert_eq(sd.get_tile(blue_cap.pos).terrain, "field", "Non-desert rival capital sits on field tile")
 	assert_true(s.get_neutral_mobs().size() >= 4, "MapGenerator spawned neutral mobs")
 	var bad_fish := 0
 	var bad_beach := 0
@@ -390,16 +443,9 @@ func _test_map_gen_and_ai_soak() -> void:
 		if t.terrain == "water":
 			water_tiles += 1
 		if t.terrain in ["beach", "desert_beach"]:
-			var has_w := false
-			for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-				var nt := s.get_tile(t.pos + d)
-				if nt != null and nt.terrain == "water":
-					has_w = true
-					break
-			if not has_w:
-				bad_beach += 1
+			bad_beach += 1
 	assert_eq(bad_fish, 0, "No fish resources placed on non-water tiles")
-	assert_eq(bad_beach, 0, "All beach/desert_beach tiles border water")
+	assert_eq(bad_beach, 0, "No beach or desert_beach tiles generated on map")
 	assert_true(water_tiles >= 18, "MapGenerator creates substantial navigable water (%d tiles)" % water_tiles)
 	var ev: Array[SimEvent] = []
 	for t in range(1, 25):
