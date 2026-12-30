@@ -8,8 +8,9 @@
       "range_min": 1,
       "range_max": 2,
       "damage": 1,
+      "cooldown": 2,
       "shape": "single_or_line",
-      "desc": "1 flat dmg; ignites target tile & Forest (+1 DoT/turn, strips cover, melts Ice)."
+      "desc": "1 flat dmg; ignites target tile & Forest (+1 DoT/turn, strips cover, melts Ice). Cooldown: 2t."
     },
     "kinetic_gauntlet": {
       "id": "kinetic_gauntlet",
@@ -20,8 +21,9 @@
       "range_max": 1,
       "damage": 1,
       "push": 1,
+      "cooldown": 2,
       "shape": "directional_push",
-      "desc": "1 flat dmg; shoves target 1 tile straight back (+1 Bump if blocked)."
+      "desc": "1 flat dmg; shoves target 1 tile straight back (+1 Bump if blocked). Cooldown: 2t."
     },
     "storm_conduit": {
       "id": "storm_conduit",
@@ -33,8 +35,9 @@
       "damage": 2,
       "chain_damage": 1,
       "chain_max": 2,
+      "cooldown": 3,
       "shape": "chain_lightning",
-      "desc": "2 flat dmg + jumps 1 dmg to up to 2 adjacent/wet foes; cancels wet telegraphs."
+      "desc": "2 flat dmg + jumps 1 dmg to up to 2 adjacent/wet foes; cancels wet telegraphs. Cooldown: 3t."
     },
     "void_singularity": {
       "id": "void_singularity",
@@ -45,8 +48,9 @@
       "range_max": 2,
       "damage": 0,
       "pull": 1,
+      "cooldown": 3,
       "shape": "cross_pull",
-      "desc": "Target tile pulls all 4 orthogonal neighbors 1 tile inward (+1 Bump on clash)."
+      "desc": "Target tile pulls all 4 orthogonal neighbors 1 tile inward (+1 Bump on clash). Cooldown: 3t."
     },
     "judgment_crest": {
       "id": "judgment_crest",
@@ -57,8 +61,9 @@
       "range_max": 2,
       "damage": 2,
       "push": 1,
+      "cooldown": 3,
       "shape": "radial_push",
-      "desc": "Sky strike (stays on tile): 2 flat dmg center + pushes all 4 surrounding units 1 tile outward."
+      "desc": "Sky strike (stays on tile): 2 flat dmg center + pushes all 4 surrounding units 1 tile outward. Cooldown: 3t."
     },
     "frost_sigil": {
       "id": "frost_sigil",
@@ -68,8 +73,9 @@
       "range_min": 1,
       "range_max": 2,
       "damage": 0,
+      "cooldown": 2,
       "shape": "freeze",
-      "desc": "Freezes target (cancels telegraph, shatters on 1 dmg) & freezes Water beneath."
+      "desc": "Freezes target (cancels telegraph, shatters on 1 dmg) & freezes Water beneath. Cooldown: 2t."
     },
     "skirmishers_sigil": {
       "id": "skirmishers_sigil",

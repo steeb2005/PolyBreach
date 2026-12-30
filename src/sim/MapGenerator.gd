@@ -11,13 +11,14 @@ const TRIBE_CONFIGS := [
 const ORTHO_DIRS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
 
 
-static func generate_match(grid_size: int = 14, mode: String = "domination", seed_val: int = 1337, hotseat: bool = false, num_tribes: int = 2, player_color: String = "blue") -> GameState:
+static func generate_match(grid_size: int = 14, mode: String = "domination", seed_val: int = 1337, hotseat: bool = false, num_tribes: int = 2, player_color: String = "blue", monsters_enabled: bool = true) -> GameState:
 	GameData.ensure_loaded()
 	var s := GameState.new()
 	s.mode = mode
 	s.rng_seed = seed_val
 	s.turn = 1
 	s.fog_enabled = (mode != "turn6_demo")
+	s.monsters_enabled = monsters_enabled
 	s.init_grid(grid_size, grid_size)
 
 	var rng := RandomNumberGenerator.new()
@@ -324,8 +325,10 @@ static func generate_match(grid_size: int = 14, mode: String = "domination", see
 		t.is_village = true
 		placed_villages.append(p)
 
-	# 11. Place Ruins & Guarding Neutral Mobs (including coastal/island ruins!)
-	var ruin_pool := ["ancient_armory", "ancient_armory", "ancient_armory", "forgotten_vault", "scholars_obelisk", "elemental_brazier", "abandoned_foundry", "watchmans_spire"]
+	# 11. Place Ruins & Guarding Neutral Mobs (fewer Ancient Armories so Relics stay rare & impactful)
+	var ruin_pool := ["ancient_armory", "forgotten_vault", "scholars_obelisk", "elemental_brazier", "abandoned_foundry", "watchmans_spire", "forgotten_vault"]
+	if grid_size >= 18:
+		ruin_pool.append("ancient_armory")
 	var relic_ids := GameData.get_all_relic_ids()
 	var relic_idx := 0
 	var placed_ruins: Array[Vector2i] = []
@@ -345,32 +348,34 @@ static func generate_match(grid_size: int = 14, mode: String = "domination", see
 				relic_idx += 1
 			placed_ruins.append(p)
 
-			var rdef := GameData.get_ruin_def(ruin_type)
-			var guard_type := str(rdef.get("guard", ""))
-			if guard_type != "" and s.get_unit_at(p) == null:
-				s.add_unit(UnitSim.create_mob(0, guard_type, p))
+			if monsters_enabled:
+				var rdef := GameData.get_ruin_def(ruin_type)
+				var guard_type := str(rdef.get("guard", ""))
+				if guard_type != "" and s.get_unit_at(p) == null:
+					s.add_unit(UnitSim.create_mob(0, guard_type, p))
 			break
 
-	# 12. Extra roaming fantasy monsters
-	var extra_mobs := ["dire_boar", "goblin_sapper", "flame_imp", "chain_wraith"]
-	if grid_size >= 16:
-		extra_mobs.append("cinder_dragon")
-	if grid_size >= 24:
-		extra_mobs.append_array(["stone_troll", "dire_boar", "goblin_sapper"])
-	for mid in extra_mobs:
-		for _attempt in range(100):
-			var p := Vector2i(rng.randi_range(2, grid_size - 3), rng.randi_range(2, grid_size - 3))
-			if _too_close_to_cities(s, p, 4) or s.get_unit_at(p) != null:
-				continue
-			var t := s.get_tile(p)
-			if t.terrain in ["water", "ice", "void", "desert_void", "mountain", "desert_mountain"]:
-				continue
-			s.add_unit(UnitSim.create_mob(0, mid, p))
-			break
+	# 12. Extra roaming fantasy monsters (skipped when monsters are turned off)
+	if monsters_enabled:
+		var extra_mobs := ["dire_boar", "goblin_sapper", "flame_imp", "chain_wraith"]
+		if grid_size >= 16:
+			extra_mobs.append("cinder_dragon")
+		if grid_size >= 24:
+			extra_mobs.append_array(["stone_troll", "dire_boar", "goblin_sapper"])
+		for mid in extra_mobs:
+			for _attempt in range(100):
+				var p := Vector2i(rng.randi_range(2, grid_size - 3), rng.randi_range(2, grid_size - 3))
+				if _too_close_to_cities(s, p, 4) or s.get_unit_at(p) != null:
+					continue
+				var t := s.get_tile(p)
+				if t.terrain in ["water", "ice", "void", "desert_void", "mountain", "desert_mountain"]:
+					continue
+				s.add_unit(UnitSim.create_mob(0, mid, p))
+				break
 
-	# Initialize first-turn telegraphs for nearby mobs
-	var dummy_ev: Array[SimEvent] = []
-	MobAI.plan_mob_telegraphs(s, dummy_ev)
+		# Initialize first-turn telegraphs for nearby mobs
+		var dummy_ev: Array[SimEvent] = []
+		MobAI.plan_mob_telegraphs(s, dummy_ev)
 
 	return s
 

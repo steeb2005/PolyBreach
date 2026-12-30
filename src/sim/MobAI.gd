@@ -79,16 +79,21 @@ static func _find_best_aggro_target(state: GameState, mob: UnitSim, max_dist: in
 			best_score = d
 			best = u.pos
 
-	# Also consider player buildings within aggro range
-	for y in range(state.height):
-		for x in range(state.width):
-			var p := Vector2i(x, y)
-			var t := state.get_tile(p)
+	# Also consider player buildings within aggro range (clamped bounding box instead of full map!)
+	var y0 := maxi(0, mob.pos.y - max_dist)
+	var y1 := mini(state.height - 1, mob.pos.y + max_dist)
+	var x0 := maxi(0, mob.pos.x - max_dist)
+	var x1 := mini(state.width - 1, mob.pos.x + max_dist)
+	var w := state.width
+	for y in range(y0, y1 + 1):
+		var row_off := y * w
+		for x in range(x0, x1 + 1):
+			var t := state.tiles[row_off + x]
 			if t.building != "" and t.building_owner >= 0:
-				var d := absi(p.x - mob.pos.x) + absi(p.y - mob.pos.y)
+				var d := absi(x - mob.pos.x) + absi(y - mob.pos.y)
 				if d <= max_dist and d + 1 < best_score:
 					best_score = d + 1
-					best = p
+					best = t.pos
 	return best
 
 

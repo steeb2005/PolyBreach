@@ -201,15 +201,16 @@ func refresh(state: GameState, cell: Vector2i, active_mode: String) -> bool:
 			pb.add_child(pl)
 		else:
 			var is_targeting := (active_mode == "ability")
+			var cd_suffix := " [CD %d]" % u.ability_cooldown if u.ability_cooldown > 0 else (" *" if is_targeting else "")
 			var b_ab := _add_action_btn(
 				act_row,
-				"✦ %s%s" % [aname, " *" if is_targeting else ""],
+				"✦ %s%s" % [aname, cd_suffix],
 				acol.darkened(0.55) if not is_targeting else acol.darkened(0.25),
 				not u.can_use_ability(),
 				func() -> void: action_requested.emit("toggle_ability", { "unit_id": u.id }),
 				acol
 			)
-			b_ab.tooltip_text = adesc
+			b_ab.tooltip_text = ("%s\nRecharging: %d turn(s) remaining." % [adesc, u.ability_cooldown]) if u.ability_cooldown > 0 else adesc
 	else:
 		var near_rel := false
 		for dir: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i.ZERO]:

@@ -32,6 +32,7 @@ var armor: int = 0
 var moved_this_turn: bool = false
 var acted_this_turn: bool = false
 var ability_used_this_turn: bool = false
+var ability_cooldown: int = 0 # Turns remaining before active Relic/ability can be cast again
 var escape_used: bool = false
 var moved_distance: int = 0
 var village_entered_turn: int = -1
@@ -61,7 +62,7 @@ func clone() -> UnitSim:
 	u.move_range = move_range
 	u.attack_range = attack_range
 	u.vision = vision
-	u.keywords = keywords.duplicate()
+	u.keywords = keywords
 	u.kills = kills
 	u.ruins_or_captures = ruins_or_captures
 	u.is_veteran = is_veteran
@@ -69,13 +70,15 @@ func clone() -> UnitSim:
 	u.is_awakened = is_awakened
 	u.relic_id = relic_id
 	u.signature_ability = signature_ability
-	u.upgrades = upgrades.duplicate()
+	if not upgrades.is_empty():
+		u.upgrades = upgrades.duplicate()
 	u.special_dmg_bonus = special_dmg_bonus
 	u.fireproof = fireproof
 	u.armor = armor
 	u.moved_this_turn = moved_this_turn
 	u.acted_this_turn = acted_this_turn
 	u.ability_used_this_turn = ability_used_this_turn
+	u.ability_cooldown = ability_cooldown
 	u.escape_used = escape_used
 	u.moved_distance = moved_distance
 	u.village_entered_turn = village_entered_turn
@@ -152,8 +155,16 @@ func can_standard_attack() -> bool:
 	return true
 
 
+func get_ability_cooldown_turns() -> int:
+	var aid := get_active_ability_id()
+	if aid == "":
+		return 0
+	var adef := GameData.get_ability_def(aid)
+	return maxi(0, int(adef.get("cooldown", 1)))
+
+
 func can_use_ability() -> bool:
-	if not alive or frozen or stunned or acted_this_turn or ability_used_this_turn:
+	if not alive or frozen or stunned or acted_this_turn or ability_used_this_turn or ability_cooldown > 0:
 		return false
 	var aid := get_active_ability_id()
 	if aid == "":

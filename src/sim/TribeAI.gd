@@ -95,21 +95,44 @@ static func run_tribe_unit_step(state: GameState, tribe_id: int, unit_id: int, e
 					return
 
 	# Use Relic/Awakened ability if a strong target is available
+	# Pre-filter candidate tiles to those touching at least one hostile unit so we don't clone
+	# GameState 25x on empty desert/field tiles!
 	if u.can_use_ability():
 		var atargets := AbilityResolver.get_valid_targets(state, u)
-		var best_t := Vector2i(-1, -1)
-		var best_val := 0
-		for tp in atargets:
-			var prev := PreviewEngine.preview_ability(state, u.id, tp)
-			if not prev.get("valid", false):
-				continue
-			var val := (prev["damages"] as Array).size() * 2 + (prev["deaths"] as Array).size() * 6 + (prev["bumps"] as Array).size() * 3
-			if val > best_val:
-				best_val = val
-				best_t = tp
-		if best_t != Vector2i(-1, -1):
-			AbilityResolver.execute_ability(state, u, best_t, events)
-			return
+		var hostiles: Array[Vector2i] = []
+		for other in state.units:
+			if other.alive and other.tribe_id != tribe_id:
+				hostiles.append(other.pos)
+		if not hostiles.is_empty():
+			var aid := u.get_active_ability_id()
+			var aoe_rad := 1 if aid in ["shock_shell", "void_singularity", "judgment_crest", "judgment_drop", "smoke_dash", "void_pull", "storm_conduit"] else 0
+			var scored_targets: Array[Dictionary] = []
+			for tp in atargets:
+				var hits := 0
+				for hp: Vector2i in hostiles:
+					var d := absi(tp.x - hp.x) + absi(tp.y - hp.y)
+					if d == 0:
+						hits += 2
+					elif d <= aoe_rad:
+						hits += 1
+				if hits > 0:
+					scored_targets.append({ "pos": tp, "hits": hits })
+			scored_targets.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["hits"]) > int(b["hits"]))
+			var best_t := Vector2i(-1, -1)
+			var best_val := 0
+			var cap := mini(scored_targets.size(), 4)
+			for i in range(cap):
+				var tp: Vector2i = scored_targets[i]["pos"]
+				var prev := PreviewEngine.preview_ability(state, u.id, tp)
+				if not prev.get("valid", false):
+					continue
+				var val := (prev["damages"] as Array).size() * 2 + (prev["deaths"] as Array).size() * 6 + (prev["bumps"] as Array).size() * 3
+				if val > best_val:
+					best_val = val
+					best_t = tp
+			if best_t != Vector2i(-1, -1):
+				AbilityResolver.execute_ability(state, u, best_t, events)
+				return
 
 	# Otherwise execute best standard attack
 	if u.can_standard_attack():
@@ -138,25 +161,26 @@ static func _find_strategic_goal(state: GameState, u: UnitSim) -> Vector2i:
 	var best := Vector2i(-1, -1)
 	var best_score := 9999.0
 
-	# Check enemy cities, neutral villages, unclaimed ruins, dropped relics
-	for y in range(state.height):
-		for x in range(state.width):
-			var p := Vector2i(x, y)
-			var t := state.get_tile(p)
-			var d := float(absi(p.x - u.pos.x) + absi(p.y - u.pos.y))
-			var city := state.get_city_at(p)
-			if city != null and city.owner_tribe_id != u.tribe_id:
-				if d - 2.0 < best_score:
-					best_score = d - 2.0
-					best = p
-			elif t.is_village:
-				if d - 1.5 < best_score:
-					best_score = d - 1.5
-					best = p
-			elif (t.ruin != "" and not t.ruin_claimed) or t.dropped_relic != "":
-				if d - 1.0 < best_score:
-					best_score = d - 1.0
-					best = p
+	# Check enemy cities directly O(C) instead of calling get_city_at() on every tile!
+	for city in state.cities:
+		if city.owner_tribe_id != u.tribe_id:
+			var d := float(absi(city.pos.x - u.pos.x) + absi(city.pos.y - u.pos.y))
+			if d - 2.0 < best_score:
+				best_score = d - 2.0
+				best = city.pos
+
+	# Check neutral villages, unclaimed ruins, dropped relics
+	for t in state.tiles:
+		if t.is_village:
+			var d := float(absi(t.pos.x - u.pos.x) + absi(t.pos.y - u.pos.y))
+			if d - 1.5 < best_score:
+				best_score = d - 1.5
+				best = t.pos
+		elif (t.ruin != "" and not t.ruin_claimed) or t.dropped_relic != "":
+			var d := float(absi(t.pos.x - u.pos.x) + absi(t.pos.y - u.pos.y))
+			if d - 1.0 < best_score:
+				best_score = d - 1.0
+				best = t.pos
 
 	# Check hostile units
 	for other in state.units:

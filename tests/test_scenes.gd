@@ -49,6 +49,15 @@ func _ready() -> void:
 			else:
 				print("TechTreeModal opened OK")
 
+			# Test Pause Menu modal
+			game_inst._open_pause_menu()
+			if game_inst.pause_modal == null or not game_inst.pause_modal.visible:
+				push_error("PauseMenuModal did not open")
+				failures += 1
+			else:
+				game_inst.pause_modal.visible = false
+				print("PauseMenuModal opened OK")
+
 			# Test Cheat / Debug Menu (spawn monster, equip cross-class attack, set city L5, full diorama)
 			game_inst._toggle_debug_menu()
 			if not game_inst.debug_menu.visible:

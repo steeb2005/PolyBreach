@@ -184,9 +184,12 @@ func _build_unit_section(state: GameState, u: UnitSim, tile: TileDataSim, city: 
 			UiTheme.style_section_header(pl, 12, acol)
 			ab_v.add_child(pl)
 		else:
+			var cd_val := u.get_ability_cooldown_turns()
+			var tag_txt := "  [CD %d]" % u.ability_cooldown if u.ability_cooldown > 0 else ("  [AIMING]" if is_targeting else "")
+			var mode_txt := "CD %dt" % cd_val if cd_val > 1 else "1×/turn"
 			var btn_ab := _add_button_to(
 				ab_v,
-				"✦ %s (1×/turn)%s" % [aname, "  [AIMING]" if is_targeting else ""],
+				"✦ %s (%s)%s" % [aname, mode_txt, tag_txt],
 				acol.darkened(0.55) if not is_targeting else acol.darkened(0.25),
 				not u.can_use_ability(),
 				func() -> void: action_requested.emit("toggle_ability", { "unit_id": u.id }),

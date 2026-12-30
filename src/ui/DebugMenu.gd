@@ -504,6 +504,7 @@ func _on_give_attack() -> void:
 	u.is_awakened = true
 	u.relic_id = aid
 	u.ability_used_this_turn = false
+	u.ability_cooldown = 0
 	u.acted_this_turn = false
 	_emit("Equipped %s on %s!" % [aid.replace("_", " ").capitalize(), u.unit_type.capitalize()])
 
@@ -541,6 +542,7 @@ func _on_refresh_unit() -> void:
 		u.moved_this_turn = false
 		u.acted_this_turn = false
 		u.ability_used_this_turn = false
+		u.ability_cooldown = 0
 		u.escape_used = false
 		u.frozen = false
 		u.stunned = false

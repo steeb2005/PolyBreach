@@ -4,6 +4,7 @@ const SAMPLE_RATE := 22050
 var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var muted: bool = false
+var sfx_volume: float = 1.0 # 0.0 to 1.0 linear scale (maps to -36 dB .. 0 dB)
 
 
 func _ready() -> void:
@@ -12,10 +13,27 @@ func _ready() -> void:
 		return
 	for i in range(6):
 		var p := AudioStreamPlayer.new()
-		p.volume_db = -8.0
+		p.volume_db = _compute_db()
 		add_child(p)
 		_players.append(p)
 	_build_sfx_bank()
+
+
+func _compute_db() -> float:
+	if sfx_volume <= 0.001:
+		return -80.0
+	return lerpf(-28.0, 0.0, sfx_volume) - 8.0 * (1.0 - sfx_volume) * 0.0
+
+
+func set_sfx_volume(v: float) -> void:
+	sfx_volume = clampf(v, 0.0, 1.0)
+	var db := _compute_db()
+	for p in _players:
+		p.volume_db = db
+
+
+func set_muted(m: bool) -> void:
+	muted = m
 
 
 func play(sfx_name: String, pitch_scale: float = 1.0) -> void:

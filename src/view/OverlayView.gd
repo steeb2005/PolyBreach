@@ -19,6 +19,7 @@ var show_attack_order: bool = false
 
 var _time: float = 0.0
 var _redraw_accum: float = 0.0
+var _needs_pulse_anim: bool = false
 var _font_bold: Font = null
 var _font_gothic: Font = null
 var _burn_icon_tex: Texture2D = null
@@ -36,9 +37,11 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if not _needs_pulse_anim:
+		return
 	_time += delta
 	_redraw_accum += delta
-	if _redraw_accum >= 0.12: # Smooth ~8 FPS pulse for dashed arrows, immediate on hover/click
+	if _redraw_accum >= 0.12: # Smooth ~8 FPS pulse ONLY when aiming or ranged dashed arrows are visible!
 		_redraw_accum = 0.0
 		queue_redraw()
 
@@ -155,6 +158,7 @@ func _draw_burn_icon(center: Vector2, icon_size: float = 16.0) -> void:
 
 
 func _draw() -> void:
+	_needs_pulse_anim = false
 	if state == null:
 		return
 
@@ -167,32 +171,41 @@ func _draw() -> void:
 		_draw_poly_outline(poly, Color(0.45, 0.92, 0.90, 0.88), 1.5)
 
 	# 2. Standard Attack range tiles (bright pulsing on hostile units, softer on empty tiles)
-	var viewer_tid := state.active_tribe_id
-	for p in attack_cells:
-		var occ := state.get_unit_at(p)
-		var has_foe := occ != null and occ.alive and occ.tribe_id != viewer_tid
-		var poly := IsoGrid.diamond_polygon(p, 2.0)
-		if has_foe:
-			draw_colored_polygon(poly, Color(0.95, 0.20, 0.26, 0.30 * pulse))
-			_draw_poly_outline(poly, UiTheme.COL_RED, 2.0)
-		else:
-			draw_colored_polygon(poly, Color(0.95, 0.20, 0.26, 0.14))
-			_draw_poly_outline(poly, Color(UiTheme.COL_RED.r, UiTheme.COL_RED.g, UiTheme.COL_RED.b, 0.65), 1.5)
+	if not attack_cells.is_empty():
+		var viewer_tid := state.active_tribe_id
+		for p in attack_cells:
+			var occ := state.get_unit_at(p)
+			var has_foe := occ != null and occ.alive and occ.tribe_id != viewer_tid
+			var poly := IsoGrid.diamond_polygon(p, 2.0)
+			if has_foe:
+				_needs_pulse_anim = true
+				draw_colored_polygon(poly, Color(0.95, 0.20, 0.26, 0.30 * pulse))
+				_draw_poly_outline(poly, UiTheme.COL_RED, 2.0)
+			else:
+				draw_colored_polygon(poly, Color(0.95, 0.20, 0.26, 0.14))
+				_draw_poly_outline(poly, Color(UiTheme.COL_RED.r, UiTheme.COL_RED.g, UiTheme.COL_RED.b, 0.65), 1.5)
 
 	# 3. Relic / Special Ability range tiles (bright pulsing on valid targets, softer on empty tiles)
-	for p in ability_cells:
-		var poly := IsoGrid.diamond_polygon(p, 2.0)
-		if ability_valid_cells.has(p):
-			draw_colored_polygon(poly, Color(ability_color.r, ability_color.g, ability_color.b, 0.30 * pulse))
-			_draw_poly_outline(poly, ability_color, 2.0)
-		else:
-			draw_colored_polygon(poly, Color(ability_color.r, ability_color.g, ability_color.b, 0.13))
-			_draw_poly_outline(poly, Color(ability_color.r, ability_color.g, ability_color.b, 0.60), 1.5)
+	if not ability_cells.is_empty():
+		var valid_set: Dictionary = {}
+		for vp in ability_valid_cells:
+			valid_set[vp] = true
+		if not valid_set.is_empty():
+			_needs_pulse_anim = true
+		for p in ability_cells:
+			var poly := IsoGrid.diamond_polygon(p, 2.0)
+			if valid_set.has(p):
+				draw_colored_polygon(poly, Color(ability_color.r, ability_color.g, ability_color.b, 0.30 * pulse))
+				_draw_poly_outline(poly, ability_color, 2.0)
+			else:
+				draw_colored_polygon(poly, Color(ability_color.r, ability_color.g, ability_color.b, 0.13))
+				_draw_poly_outline(poly, Color(ability_color.r, ability_color.g, ability_color.b, 0.60), 1.5)
 
 	# 4. Selected, Armed Target & Hovered tile outlines
 	if state.in_bounds(selected_cell):
 		_draw_poly_outline(IsoGrid.diamond_polygon(selected_cell, 1.0), UiTheme.COL_GOLD, 2.0)
 	if state.in_bounds(armed_target_cell):
+		_needs_pulse_anim = true
 		var apoly := IsoGrid.diamond_polygon(armed_target_cell, 1.2)
 		draw_colored_polygon(apoly, Color(1.0, 0.22, 0.28, 0.22 * pulse))
 		_draw_poly_outline(apoly, UiTheme.COL_GOLD, 2.6)
@@ -239,8 +252,12 @@ func _draw_enemy_telegraphs(pulse: float) -> void:
 				var mod_a := Color(0.65, 0.62, 0.70, 0.38) if (is_cancelled or has_preview_change) else Color(1.0, 1.0, 1.0, 0.75)
 				_draw_edge_chevron(origin_c, target_c, tp - u.pos, mod_a)
 			elif tg.kind == "lobbed_offset":
+				if not is_cancelled and not has_preview_change:
+					_needs_pulse_anim = true
 				_draw_curved_arc(origin_c + Vector2(0, -14), target_c, col, 2.0)
 			else:
+				if not is_cancelled and not has_preview_change:
+					_needs_pulse_anim = true
 				_draw_dashed_arrow(origin_c + Vector2(0, -12), target_c, col, 2.0)
 
 			if show_attack_order:
@@ -358,13 +375,9 @@ func _draw_gothic_damage_number(center: Vector2, amt: int, is_lethal: bool = fal
 	var sz := fnt.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize)
 	var asc := fnt.get_ascent(fsize)
 	var draw_pos := Vector2(center.x - sz.x * 0.5, center.y + asc * 0.36).round()
-	# Heavy drop shadow + 8-direction dark ink outline (matching bold golden Gothic reference!)
+	# Heavy drop shadow + crisp native dark ink outline (3 draws instead of 10!)
 	draw_string(fnt, draw_pos + Vector2(1.5, 2.5), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(0.02, 0.01, 0.04, 0.80))
-	for off: Vector2 in [
-		Vector2(-2, 0), Vector2(2, 0), Vector2(0, -2), Vector2(0, 2),
-		Vector2(-1.5, -1.5), Vector2(1.5, -1.5), Vector2(-1.5, 1.5), Vector2(1.5, 1.5),
-	]:
-		draw_string(fnt, draw_pos + off, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, UiTheme.COL_INK)
+	draw_string_outline(fnt, draw_pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, 5, UiTheme.COL_INK)
 	var fill_col := color_override if color_override.a > 0.0 else (Color("ff5a52") if is_lethal else Color("ffe03d"))
 	draw_string(fnt, draw_pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, fill_col)
 

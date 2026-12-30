@@ -26,6 +26,7 @@ static var pending_config: Dictionary = {
 	"hotseat": false,
 	"num_tribes": 2,
 	"player_color": "blue",
+	"monsters_enabled": true,
 }
 
 
@@ -59,15 +60,11 @@ var vfx_layer: VfxLayer
 var cam: CameraController
 
 var hud_layer: CanvasLayer
-var house_plaque_lbl: Label
+var turn_plaque_lbl: Label
 var stars_plaque_lbl: Label
-var relics_plaque_lbl: Label
-var score_plaque_lbl: Label
 var banner_lbl: Label
 var log_lbl: Label
 var undo_btn: Button
-var order_btn: Button
-var speed_btn: Button
 var end_turn_btn: Button
 var unit_dock: UnitActionDock
 var tile_card: TilePreviewCard
@@ -79,6 +76,7 @@ var _log_tween: Tween = null
 var tech_modal: TechTreeModal
 var city_modal: CityLevelModal
 var victory_modal: VictoryModal
+var pause_modal: PauseMenuModal
 var debug_menu: DebugMenu
 
 var selected_cell: Vector2i = Vector2i(-1, -1)
@@ -126,74 +124,64 @@ func _build_scene_tree() -> void:
 	root_ui.theme = UiTheme.get_gothic_theme()
 	hud_layer.add_child(root_ui)
 
-	# --- Gothic Carved-Stone & Brass Top HUD Bar ---
-	var top_bar := PanelContainer.new()
-	top_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	top_bar.custom_minimum_size = Vector2(0, 50)
-	top_bar.add_theme_stylebox_override("panel", UiTheme.panel_box(UiTheme.COL_BG, UiTheme.COL_BRASS, 0, 2))
-	root_ui.add_child(top_bar)
+	# --- Floating Top-Left Controls (Menu + Grimoire, Stars, Turns, Undo) ---
+	var top_left_row := HBoxContainer.new()
+	top_left_row.anchor_left = 0.0
+	top_left_row.anchor_right = 0.0
+	top_left_row.anchor_top = 0.0
+	top_left_row.anchor_bottom = 0.0
+	top_left_row.offset_left = 10
+	top_left_row.offset_top = 10
+	top_left_row.add_theme_constant_override("separation", 8)
+	top_left_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root_ui.add_child(top_left_row)
 
-	var top_row := HBoxContainer.new()
-	top_row.add_theme_constant_override("separation", 8)
-	top_bar.add_child(top_row)
-
-	house_plaque_lbl = _make_hud_plaque(top_row, UiTheme.COL_CREAM, UiTheme.COL_BRASS)
-	stars_plaque_lbl = _make_hud_plaque(top_row, UiTheme.COL_GOLD, UiTheme.COL_GOLD)
-	relics_plaque_lbl = _make_hud_plaque(top_row, UiTheme.COL_CYAN, UiTheme.COL_BRASS_DARK)
-	score_plaque_lbl = _make_hud_plaque(top_row, UiTheme.COL_CREAM, UiTheme.COL_BRASS_DARK)
-
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_row.add_child(spacer)
+	var menu_btn := Button.new()
+	menu_btn.text = "☰ Menu"
+	UiTheme.style_button(menu_btn, UiTheme.COL_VOID, UiTheme.COL_PANEL_ALT, UiTheme.COL_CREAM, UiTheme.COL_BRASS)
+	menu_btn.pressed.connect(_open_pause_menu)
+	top_left_row.add_child(menu_btn)
 
 	var tech_btn := Button.new()
 	tech_btn.text = "❖ Grimoire [T]"
 	UiTheme.style_button(tech_btn, Color("29203d"), Color("3d2f5c"), UiTheme.COL_GOLD, UiTheme.COL_BRASS)
 	tech_btn.pressed.connect(_open_tech_tree)
-	top_row.add_child(tech_btn)
+	top_left_row.add_child(tech_btn)
+
+	stars_plaque_lbl = _make_hud_plaque(top_left_row, UiTheme.COL_GOLD, UiTheme.COL_GOLD)
+	turn_plaque_lbl = _make_hud_plaque(top_left_row, UiTheme.COL_CREAM, UiTheme.COL_BRASS)
 
 	undo_btn = Button.new()
 	undo_btn.text = "↶ Undo [Z]"
 	UiTheme.style_button(undo_btn, UiTheme.COL_PANEL_ALT, UiTheme.COL_STONE_HOVER, UiTheme.COL_CYAN, UiTheme.COL_BRASS_DARK)
 	undo_btn.pressed.connect(_do_undo)
-	top_row.add_child(undo_btn)
+	top_left_row.add_child(undo_btn)
 
-	var next_btn := Button.new()
-	next_btn.text = "Next [Tab]"
-	UiTheme.style_button(next_btn, UiTheme.COL_PANEL_ALT, UiTheme.COL_STONE_HOVER, UiTheme.COL_CREAM, UiTheme.COL_BRASS_DARK)
-	next_btn.pressed.connect(_cycle_ready_unit)
-	top_row.add_child(next_btn)
-
-	order_btn = Button.new()
-	order_btn.tooltip_text = "Show enemy telegraph attack order (turns off when clicking any tile or unit)"
-	order_btn.pressed.connect(_toggle_attack_order)
-	top_row.add_child(order_btn)
-	_update_order_btn_style()
+	# --- Floating Top-Right Controls (Debug, End Turn) — Top Middle stays 100% clear! ---
+	var top_right_row := HBoxContainer.new()
+	top_right_row.anchor_left = 1.0
+	top_right_row.anchor_right = 1.0
+	top_right_row.anchor_top = 0.0
+	top_right_row.anchor_bottom = 0.0
+	top_right_row.offset_left = -10
+	top_right_row.offset_right = -10
+	top_right_row.offset_top = 10
+	top_right_row.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	top_right_row.add_theme_constant_override("separation", 8)
+	top_right_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root_ui.add_child(top_right_row)
 
 	var dbg_btn := Button.new()
 	dbg_btn.text = "✦ Debug [F1]"
 	UiTheme.style_button(dbg_btn, Color("1d2d36"), Color("2b4352"), UiTheme.COL_CYAN, UiTheme.COL_BRASS_DARK)
 	dbg_btn.pressed.connect(_toggle_debug_menu)
-	top_row.add_child(dbg_btn)
-
-	speed_btn = Button.new()
-	speed_btn.tooltip_text = "Click to cycle AI & Monster turn speed: Slow / Normal / Fast / Instant"
-	UiTheme.style_button(speed_btn, Color("292338"), Color("3c3452"), UiTheme.COL_GOLD, UiTheme.COL_BRASS_DARK)
-	speed_btn.pressed.connect(_cycle_turn_speed)
-	top_row.add_child(speed_btn)
-	_update_speed_btn_text()
+	top_right_row.add_child(dbg_btn)
 
 	end_turn_btn = Button.new()
 	end_turn_btn.text = "⚔ END TURN [Space]"
 	UiTheme.style_button(end_turn_btn, UiTheme.COL_CRIMSON_DARK, UiTheme.COL_CRIMSON, UiTheme.COL_GOLD, UiTheme.COL_GOLD)
 	end_turn_btn.pressed.connect(_on_end_turn)
-	top_row.add_child(end_turn_btn)
-
-	var menu_btn := Button.new()
-	menu_btn.text = "Menu"
-	UiTheme.style_button(menu_btn, UiTheme.COL_VOID, UiTheme.COL_PANEL_ALT, UiTheme.COL_MUTED, UiTheme.COL_BRASS_DARK)
-	menu_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://src/ui/MainMenu.tscn"))
-	top_row.add_child(menu_btn)
+	top_right_row.add_child(end_turn_btn)
 
 	# --- Bottom-Left Stack (Chronicle cleanly above Unit Action Dock — zero overlap!) ---
 	var bl_stack := VBoxContainer.new()
@@ -332,6 +320,22 @@ func _build_scene_tree() -> void:
 	victory_modal.menu_pressed.connect(func() -> void: get_tree().change_scene_to_file("res://src/ui/MainMenu.tscn"))
 	center_holder.add_child(victory_modal)
 
+	pause_modal = PauseMenuModal.new()
+	pause_modal.exit_to_menu_pressed.connect(func() -> void: get_tree().change_scene_to_file("res://src/ui/MainMenu.tscn"))
+	pause_modal.attack_order_toggled.connect(func(enabled: bool) -> void:
+		overlay_view.show_attack_order = enabled
+		overlay_view.queue_redraw()
+	)
+	pause_modal.turn_speed_changed.connect(func(speed: String) -> void:
+		set_turn_speed(speed)
+		_add_log("Turn speed set to %s." % TURN_SPEED_LABELS[speed])
+	)
+	pause_modal.sfx_changed.connect(func(is_muted: bool, vol: float) -> void:
+		AudioManager.set_muted(is_muted)
+		AudioManager.set_sfx_volume(vol)
+	)
+	root_ui.add_child(pause_modal)
+
 
 func _start_match(cfg: Dictionary) -> void:
 	_turn_seq_token += 1
@@ -348,6 +352,8 @@ func _start_match(cfg: Dictionary) -> void:
 	tech_modal.visible = false
 	city_modal.visible = false
 	victory_modal.visible = false
+	if pause_modal != null:
+		pause_modal.visible = false
 
 	var mode := str(cfg.get("mode", "domination"))
 	if mode == "debug_gallery":
@@ -367,10 +373,12 @@ func _start_match(cfg: Dictionary) -> void:
 		var hotseat := bool(cfg.get("hotseat", false))
 		var ntribes := int(cfg.get("num_tribes", 2))
 		var player_color := str(cfg.get("player_color", "blue"))
-		state = MapGenerator.generate_match(gsize, mode, seed_val, hotseat, ntribes, player_color)
+		var monsters_on := bool(cfg.get("monsters_enabled", true))
+		state = MapGenerator.generate_match(gsize, mode, seed_val, hotseat, ntribes, player_color, monsters_on)
 		var ev: Array[SimEvent] = []
 		TurnManager.start_tribe_turn(state, 0, ev)
-		_add_log("Match started (%dx%d %s, Seed %d)." % [gsize, gsize, mode.capitalize(), seed_val])
+		var mob_note := "" if monsters_on else ", No Monsters"
+		_add_log("Match started (%dx%d %s, Seed %d%s)." % [gsize, gsize, mode.capitalize(), seed_val, mob_note])
 		_show_banner("TURN 1 — %s" % state.get_tribe(0).name.to_upper())
 
 	board_view.state = state
@@ -399,7 +407,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := (event as InputEventKey).keycode
 		if k == KEY_ESCAPE:
-			if tech_modal.visible:
+			if pause_modal != null and pause_modal.visible:
+				pause_modal.visible = false
+			elif tech_modal.visible:
 				tech_modal.visible = false
 			elif overlay_view.show_attack_order:
 				overlay_view.show_attack_order = false
@@ -407,16 +417,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				overlay_view.queue_redraw()
 			elif armed_target_cell != Vector2i(-1, -1):
 				armed_target_cell = Vector2i(-1, -1)
-				_refresh_all()
+				_refresh_all("none")
 			elif action_mode != "normal":
 				action_mode = "normal"
-				_refresh_all()
+				_refresh_all("none")
 			else:
 				selected_cell = Vector2i(-1, -1)
 				selected_unit_id = -1
-				_refresh_all()
+				_refresh_all("none")
 			return
-		if tech_modal.visible:
+		if tech_modal.visible or (pause_modal != null and pause_modal.visible):
 			return
 		if k == KEY_F1:
 			_toggle_debug_menu()
@@ -433,18 +443,20 @@ func _unhandled_input(event: InputEvent) -> void:
 				if u != null and u.can_use_ability():
 					armed_target_cell = Vector2i(-1, -1)
 					action_mode = "normal" if action_mode == "ability" else "ability"
-					_refresh_all()
+					_refresh_all("none")
 		return
 
-	if tech_modal.visible or _turn_playing:
+	if tech_modal.visible or (pause_modal != null and pause_modal.visible) or _turn_playing:
 		return
 
 	if event is InputEventMouseMotion:
 		var world_pos := get_global_mouse_position()
 		var cell := IsoGrid.world_to_grid(world_pos)
-		if cell != overlay_view.hovered_cell:
-			overlay_view.hovered_cell = cell if state.in_bounds(cell) else Vector2i(-1, -1)
+		var next_hover := cell if state.in_bounds(cell) else Vector2i(-1, -1)
+		if next_hover != overlay_view.hovered_cell:
+			overlay_view.hovered_cell = next_hover
 			_update_hover_preview()
+			overlay_view.queue_redraw()
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
@@ -456,7 +468,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					armed_target_cell = Vector2i(-1, -1)
 					if action_mode == "ability":
 						action_mode = "normal"
-					_refresh_all()
+					_refresh_all("none")
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
 			var world_pos := get_global_mouse_position()
 			var cell := IsoGrid.world_to_grid(world_pos)
@@ -480,7 +492,7 @@ func _on_tile_clicked(cell: Vector2i) -> void:
 		if armed_target_cell != cell:
 			armed_target_cell = cell
 			AudioManager.play("click")
-			_refresh_all()
+			_refresh_all("none")
 			return
 		armed_target_cell = Vector2i(-1, -1)
 		if AbilityResolver.execute_ability(state, sel_u, cell, ev):
@@ -488,7 +500,7 @@ func _on_tile_clicked(cell: Vector2i) -> void:
 			action_mode = "normal"
 			_handle_sim_events(ev)
 			selected_cell = sel_u.pos if sel_u.alive else cell
-			_refresh_all()
+			_refresh_all("full")
 			return
 
 	# 2. If aiming a Standard Attack (2-click Into the Breach confirmation on actual hostile targets)
@@ -496,7 +508,7 @@ func _on_tile_clicked(cell: Vector2i) -> void:
 		if armed_target_cell != cell:
 			armed_target_cell = cell
 			AudioManager.play("click")
-			_refresh_all()
+			_refresh_all("none")
 			return
 		armed_target_cell = Vector2i(-1, -1)
 		if TurnManager.standard_attack(state, sel_u.id, cell, ev):
@@ -504,7 +516,7 @@ func _on_tile_clicked(cell: Vector2i) -> void:
 			action_mode = "normal"
 			_handle_sim_events(ev)
 			selected_cell = sel_u.pos if sel_u.alive else cell
-			_refresh_all()
+			_refresh_all("full")
 			return
 
 	# 3. If clicking a reachable Move tile
@@ -520,10 +532,11 @@ func _on_tile_clicked(cell: Vector2i) -> void:
 			AudioManager.play("move")
 			_handle_sim_events(ev)
 			selected_cell = sel_u.pos
-			_refresh_all()
+			var board_mode := "full" if (res["discovered"] or _events_need_static_board_redraw(ev)) else "dynamic"
+			_refresh_all(board_mode)
 			return
 
-	# 4. Otherwise select clicked tile / unit / mob
+	# 4. Otherwise select clicked tile / unit / mob (ZERO BoardView terrain rebuild!)
 	AudioManager.play("click")
 	armed_target_cell = Vector2i(-1, -1)
 	selected_cell = cell
@@ -533,7 +546,7 @@ func _on_tile_clicked(cell: Vector2i) -> void:
 		selected_unit_id = u.id
 	else:
 		selected_unit_id = -1
-	_refresh_all()
+	_refresh_all("none")
 
 
 func _update_hover_preview() -> void:
@@ -567,6 +580,7 @@ func _update_hover_preview() -> void:
 func _on_panel_action(action: String, payload: Dictionary) -> void:
 	var ev: Array[SimEvent] = []
 	var tr_id := state.active_tribe_id
+	var board_refresh := "full"
 	match action:
 		"toggle_attack":
 			var uid := int(payload.get("unit_id", -1))
@@ -574,12 +588,14 @@ func _on_panel_action(action: String, payload: Dictionary) -> void:
 			armed_target_cell = Vector2i(-1, -1)
 			action_mode = "normal" if action_mode == "attack" else "attack"
 			AudioManager.play("click")
+			board_refresh = "none"
 		"toggle_ability":
 			var uid := int(payload.get("unit_id", -1))
 			selected_unit_id = uid
 			armed_target_cell = Vector2i(-1, -1)
 			action_mode = "normal" if action_mode == "ability" else "ability"
 			AudioManager.play("click")
+			board_refresh = "none"
 		"claim":
 			if TurnManager.claim_ruin_or_capture(state, int(payload["unit_id"]), ev):
 				undo_mgr.clear()
@@ -627,7 +643,8 @@ func _on_panel_action(action: String, payload: Dictionary) -> void:
 			var c := state.get_city_by_id(int(payload["city_id"]))
 			if c != null:
 				city_modal.open_for_city(c)
-	_refresh_all()
+			board_refresh = "none"
+	_refresh_all(board_refresh)
 	_check_pending_city_level_modals()
 
 
@@ -699,7 +716,7 @@ func _cycle_ready_unit() -> void:
 	action_mode = "normal"
 	cam.focus_cell(pick.pos)
 	AudioManager.play("click")
-	_refresh_all()
+	_refresh_all("none")
 
 
 func _cycle_turn_speed() -> void:
@@ -713,10 +730,8 @@ func _cycle_turn_speed() -> void:
 
 
 func _update_speed_btn_text() -> void:
-	if speed_btn == null:
-		return
-	var cur := get_turn_speed()
-	speed_btn.text = "⏱ %s" % str(TURN_SPEED_LABELS.get(cur, "Normal"))
+	if pause_modal != null and pause_modal.visible:
+		pause_modal.sync_state(overlay_view.show_attack_order, get_turn_speed(), AudioManager.muted, AudioManager.sfx_volume)
 
 
 func _on_end_turn() -> void:
@@ -804,13 +819,15 @@ func _run_end_turn_sequential() -> void:
 			if ntr.is_ai:
 				_show_banner("TURN %d — %s" % [state.turn, ntr.name.to_upper()])
 				TribeAI.run_tribe_economy(state, next_tid, econ_ev)
-				_handle_sim_events(econ_ev)
-				_refresh_all()
-				var d_phase := float(TURN_SPEED_DELAYS[get_turn_speed()]["phase"])
-				if d_phase > 0.0:
-					await get_tree().create_timer(d_phase).timeout
-					if my_token != _turn_seq_token or not is_inside_tree():
-						return
+				if _is_event_batch_visible(econ_ev):
+					_handle_sim_events(econ_ev)
+					board_view.mark_dirty()
+					overlay_view.queue_redraw()
+					var d_phase := float(TURN_SPEED_DELAYS[get_turn_speed()]["phase"])
+					if d_phase > 0.0:
+						await get_tree().create_timer(d_phase).timeout
+						if my_token != _turn_seq_token or not is_inside_tree():
+							return
 
 				var unit_ids: Array[int] = []
 				for u in state.get_tribe_units(next_tid):
@@ -911,10 +928,39 @@ func _is_event_batch_visible(events: Array[SimEvent]) -> bool:
 	return false
 
 
+func _events_need_static_board_redraw(events: Array[SimEvent]) -> bool:
+	for ev in events:
+		if ev.type in [
+			"BUILD", "HARVEST", "CAPTURE", "CITY_LEVEL", "CITY_CHOICE",
+			"IGNITE", "ICE_CRACK", "ICE_SHATTER", "BUILDING_DMG",
+			"RELIC_DROP", "RELIC_PICKUP", "RUIN_CLAIM",
+			"TELEGRAPH_LOCK", "TELEGRAPH_FIRE", "TELEGRAPH_CANCEL", "TELEGRAPH_SHIFT",
+			"UNIT_DIE", "DROWN", "VOID_KILL", "SMOKE"
+		]:
+			return true
+		if ev.type == "MOVE":
+			# Check if unit stepped onto/off a village or enemy city (toggles siege flames!)
+			if state.in_bounds(ev.from_pos):
+				var ft := state.get_tile(ev.from_pos)
+				if ft != null and (ft.is_village or state.get_city_at(ev.from_pos) != null):
+					return true
+			if state.in_bounds(ev.to_pos):
+				var tt := state.get_tile(ev.to_pos)
+				if tt != null and (tt.is_village or state.get_city_at(ev.to_pos) != null):
+					return true
+	return false
+
+
 func _play_step_events(events: Array[SimEvent], is_telegraph: bool = false) -> float:
 	var spd := get_turn_speed()
 	var timings: Dictionary = TURN_SPEED_DELAYS[spd]
 	var visible := _is_event_batch_visible(events)
+	# Fogged steps: skip VFX/SFX & synchronous full-board/UI rebuilds (avoids 30x lag spikes in one frame!)
+	if not visible:
+		if state.victory_tribe_id >= 0:
+			victory_modal.open_for_state(state)
+		return 0.0
+
 	var has_attack := false
 	var has_move := false
 	var focus_pos := Vector2i(-1, -1)
@@ -930,18 +976,24 @@ func _play_step_events(events: Array[SimEvent], is_telegraph: bool = false) -> f
 			elif state.in_bounds(ev.from_pos) and state.is_tile_revealed(board_view.viewer_tribe_id, ev.from_pos):
 				focus_pos = ev.from_pos
 
-	if visible and spd != "instant" and focus_pos != Vector2i(-1, -1):
+	if spd != "instant" and focus_pos != Vector2i(-1, -1):
 		cam.focus_cell(focus_pos)
 
 	_handle_sim_events(events)
-	if visible and spd != "instant":
+	if spd != "instant":
 		var slide_dur := float(timings["slide"])
 		for ev in events:
 			if ev.type == "MOVE" and ev.tag != "advance" and ev.unit_id > 0:
 				board_view.trigger_walk_anim(ev.unit_id, ev.from_pos, ev.to_pos, slide_dur)
-	_refresh_all()
 
-	if not visible or spd == "instant":
+	# Lightweight board-only refresh during AI/mob playback (skip destroying/rebuilding HUD docks!)
+	if is_telegraph or _events_need_static_board_redraw(events):
+		board_view.mark_dirty()
+	else:
+		board_view.mark_dynamic_dirty()
+	overlay_view.queue_redraw()
+
+	if spd == "instant":
 		return 0.0
 	if is_telegraph:
 		return float(timings["telegraph"])
@@ -1092,16 +1144,13 @@ func _handle_sim_events(events: Array[SimEvent]) -> void:
 		victory_modal.open_for_state(state)
 
 
-func _refresh_all() -> void:
+func _refresh_all(board_mode: String = "full") -> void:
 	var tr := state.get_tribe(state.active_tribe_id)
 	if tr != null:
 		var inc := EconomySystem.calculate_tribe_income(state, tr.id)
-		var awk := state.get_tribe_awakened_count(tr.id)
 		var turn_str := "Turn %d/%d" % [state.turn, state.max_turns] if state.mode == "perfection" else "Turn %d" % state.turn
-		house_plaque_lbl.text = "✠ %s  ·  %s" % [tr.name, turn_str]
+		turn_plaque_lbl.text = "⧖ %s" % turn_str
 		stars_plaque_lbl.text = "★ %d  (+%d/t)" % [tr.stars, inc]
-		relics_plaque_lbl.text = "✦ Relics %d/%d" % [awk, tr.awakening_cap]
-		score_plaque_lbl.text = "❖ %d" % tr.score
 
 	undo_btn.disabled = not undo_mgr.can_undo()
 
@@ -1126,11 +1175,14 @@ func _refresh_all() -> void:
 			overlay_view.reachable_cells = MovementResolver.get_reachable_tiles(state, sel_u)
 
 	_update_hover_preview()
-	board_view.mark_dirty()
+	if board_mode == "full":
+		board_view.mark_dirty()
+	elif board_mode == "dynamic":
+		board_view.mark_dynamic_dirty()
 	overlay_view.queue_redraw()
 	unit_dock.refresh(state, selected_cell, action_mode)
 	tile_card.refresh(state, selected_cell)
-	if debug_menu != null:
+	if debug_menu != null and debug_menu.visible:
 		debug_menu.bind_context(state, selected_cell, board_view)
 
 
@@ -1169,18 +1221,16 @@ func _toggle_attack_order() -> void:
 	AudioManager.play("click")
 
 
-func _update_order_btn_style() -> void:
-	if order_btn == null:
+func _open_pause_menu() -> void:
+	if pause_modal == null:
 		return
-	var on: bool = overlay_view != null and overlay_view.show_attack_order
-	order_btn.text = "⚔ Order [ON]" if on else "⚔ Order"
-	UiTheme.style_button(
-		order_btn,
-		Color("8a1e2b") if on else UiTheme.COL_PANEL_ALT,
-		Color("a82938") if on else UiTheme.COL_STONE_HOVER,
-		UiTheme.COL_GOLD if on else UiTheme.COL_CREAM,
-		UiTheme.COL_GOLD if on else UiTheme.COL_BRASS_DARK
-	)
+	AudioManager.play("click")
+	pause_modal.open_menu(overlay_view.show_attack_order, get_turn_speed(), AudioManager.muted, AudioManager.sfx_volume)
+
+
+func _update_order_btn_style() -> void:
+	if pause_modal != null and pause_modal.visible:
+		pause_modal.sync_state(overlay_view.show_attack_order, get_turn_speed(), AudioManager.muted, AudioManager.sfx_volume)
 
 
 func _on_debug_state_changed(msg: String) -> void:

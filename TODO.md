@@ -132,7 +132,89 @@ Tracked overhaul list for visuals, UI, and enemy telegraph mechanics.
 
 ---
 
+## 9. Forest Earthquake Hazard Plan *(New Section)*
+
+### 9.1 Core Loop (Into the Breach-Style)
+1. **Warning Phase (Start of Turn):** Occasionally (or on a turn timer), an **Earthquake** event marks a small cluster of forest-biome land tiles (`2–4` tiles, e.g., a connected fissure line or small patch) as **Collapsing / Hazard**.
+2. **Player & Tactical Window (During the Turn):** Marked tiles are **not yet collapsed**. Players can move their own units off them **or** push/pull/freeze enemies *onto* them using `Kinetic Gauntlet`, `Void Singularity`, `Shock Shell`, `Judgment Crest`, etc.
+3. **Collapse Phase (After Turn Ends):** Right after the turn ends (alongside/after `execute_telegraphs` in `TurnManager`), every marked tile **collapses into `water`**:
+   - Grounded non-flying units standing on a collapsing tile **drown instantly** (same rule as pushing into `water`).
+   - Flying units (e.g., `cinder_dragon`) survive hovering over the new `water` tile.
+   - Resources, roads, trenches, and non-city structures on the tile are destroyed/cleared; the tile becomes `water` (and adjacent dry land tiles optionally refresh their `beach` coastline orientation).
+   - If the player's **Tile Preview / Hover Preview** inspects a marked tile, it displays a clear warning line (e.g., `"⚠ Collapses to Water at end of turn"`).
+
+### 9.2 Visual Indicators (Before & During Collapse)
+- **On-tile ground cracks:** Flashing/pulsing jagged dark fissures overlaid directly on top of the marked tile sprite (rendered in `OverlayView.gd` or a dedicated tile-hazard layer so it respects isometric diamond bounds).
+- **Color & pulse cue:** High-contrast pulsing **amber/crimson** diamond border + subtle animated warning tremor (`1 px` micro-jitter on the tile/marker) so marked tiles stand out unmistakably from normal attack telegraphs.
+- **Dust & falling pebbles:** Occasional rising brown dust specks on marked tiles during the warning turn.
+- **Collapse VFX (End of Turn):** Brief camera shake (`CameraController`), expanding mud/water splash burst + stone crumble (`VfxLayer.gd`), audio rumble/splash SFX (`AudioManager.gd`), then immediate swap to animated `water_0..3.png`.
+
+### 9.3 Simulation & Architecture Notes
+- [ ] Add `var quake_turns: int = 0` (or `collapse_to_water: bool = false`) to `TileDataSim.gd` (copied in `clone()` so `PreviewEngine` stays deterministic).
+- [ ] Add safe target selection in `HazardSystem.gd`: exclude `water`, `ice`, `cracked_ice`, `void`, `desert_*`, cities, unclaimed villages, and unclaimed ruins so matches can't soft-lock.
+- [ ] Resolve collapses in `TurnManager.gd` after `execute_telegraphs`, calling standard water/drowning resolution in `DisplacementResolver.gd` and emitting `SimEvent`s for VFX/SFX/Chronicle log.
+- [ ] Add pulsing fissure/border hazard overlay in `OverlayView.gd` and warning text in `TilePreviewCard.gd`.
+
+---
+
+## 10. Desert Sandstorm Hazard Plan *(New Section)*
+
+### 10.1 Core Loop (Into the Breach-Style Area Hazard)
+1. **Warning Phase (Start of Turn):** Periodically (e.g., every `4–6` turns on maps with enough desert tiles, or triggered by a deterministic seeded roll in `HazardSystem.gd`), a **Sandstorm** warning marks a **large contiguous area** of desert-biome tiles (e.g., a `4×4`–`6×6` diamond/band or `12–25` connected tiles across `desert`, `desert_forest`, `desert_mountain`, `desert_quicksand`) as **Incoming Sandstorm**.
+   - Prefer open desert regions away from spawn turn 1–2 so players aren't unfairly wiped before having tools to respond.
+   - Optionally include a wind direction vector (`SW`/`SE`/`NW`/`NE`) so the warning arrows/streaks visually sweep across the entire marked zone.
+2. **Player & Tactical Window (During the Turn):** Marked tiles are **not yet storming**. Players have a full turn to:
+   - Pull/move fragile units out of the danger zone or tuck them behind **Oasis / Palm Grove** (`desert_forest`) or **City** cover.
+   - Push/pull/freeze weaker enemy units and mobs *into* the storm zone using `Kinetic Gauntlet`, `Void Singularity`, `Shock Shell`, `Judgment Crest`, `Frost Sigil`, etc.
+   - Position tougher tanks (`Defender`, `Swordsman`, `Titan`, `Stone Troll`, `Cinder Dragon`) inside to weather the hit and hold key ground.
+3. **Sandstorm Strike Phase (After Turn Ends):** Right after the turn ends (alongside/after `execute_telegraphs` in `TurnManager.gd`), the Sandstorm unleashes across every marked tile simultaneously:
+   - Every unit and monster inside the zone takes **heavy flat Sandstorm damage** (tuned so fragile/wounded units often die outright, while high-HP/armored units survive battered).
+   - Tiles themselves are **not** destroyed into water (unlike Forest Earthquakes), keeping cities, ruins, and desert terrain intact—though existing fires on open sand may be smothered or fanned depending on final balance.
+   - Optional lingering effect: for `1` turn after the strike, affected tiles briefly retain **blown sand / dust** (`smoke`-like visual or `-1` vision haze) before clearing cleanly.
+4. **Inspection & Preview:** Hovering or clicking any marked tile shows a clear warning line in `TilePreviewCard.gd` (e.g., `"⚠ Sandstorm at end of turn: 6 dmg (4 in cover)"`), and live combat/ability previews (`PreviewEngine.gd`) accurately preserve `sandstorm_turns` on cloned states.
+
+### 10.2 Damage & Survival Tuning (Lethal to Weak, Survivable by Tough)
+- **Base Storm Damage:** `6` flat damage per unit inside the zone (bypasses normal clash math, applied via `DisplacementResolver.apply_flat_damage(...)` with `is_hazard = true`, so `armor` absorbs part of it and `frozen` shatters as usual).
+  - **Often Fatal (≤6 HP or unarmored/wounded):** Low-HP units (`Scout`, wounded `Archer`/`Warrior`/`Mystic`, `Flame Imp`, `Goblin Sapper`, weakened `Dire Boar`) are killed or left at 1–2 HP if untouched.
+  - **Survivable (Tough Units & Mobs):** Full-HP `Defender`, `Swordsman`, `Titan`, `Stone Troll`, and `Cinder Dragon` survive the hit (often losing 40–60% HP) and can deliberately anchor the zone.
+- **Cover & Terrain Mitigation (Optional Tactical Depth):**
+  - Inside a **City / Walled City** or **Oasis (`desert_forest`)**: reduce storm damage by `-2` (e.g., `6 → 4 dmg`).
+  - **Flying** units: still take storm damage unless given explicit wind-immunity, or take `-1` (keep simple initially: full `6 dmg` or `-2` in cover).
+  - **Sunblade Sultanate / Desert-native units** *(optional future flavor)*: keep symmetric by default so gameplay stays fair; revisit in balance pass if desired.
+
+### 10.3 Visual Indicators & VFX (Before & During Strike)
+- **Warning Zone Overlay (`OverlayView.gd`):**
+  - High-contrast **amber-ochre / burnt-orange** diamond tint + pulsing perimeter outline around the **outer boundary** of the entire sandstorm cluster (so a huge `15–25` tile area reads as one unified storm front instead of noisy individual boxes).
+  - Diagonal drifting **wind-streak chevrons / arrows** sweeping across the marked region along the storm's wind direction (`SW`/`SE`/`NW`/`NE`).
+  - Subtle animated dust specks rising across marked tiles during the warning turn.
+- **Strike VFX (`VfxLayer.gd` & `CameraController.gd`):**
+  - Full-area roaring wall of swirling tan/gold sand particles and horizontal wind ribbons sweeping across the marked tiles in sync with the wind vector.
+  - Brief low-frequency camera shake (`CameraController.shake(...)`) scaled to the storm size.
+  - Layered howling wind + grit rumble procedural SFX in `AudioManager.gd` (e.g., `"sandstorm"` noise sweep).
+  - Damage popups (`-6` / `SANDSTORM!`) on every affected unit; death popups/drops for any killed units (preserving the **Drop-on-Death Relic** rule cleanly).
+
+### 10.4 Simulation & Architecture Notes
+- [ ] Add `var sandstorm_warning: bool = false` (or `var sandstorm_turns: int = 0` + `var sandstorm_dir: Vector2i = Vector2i(1, 0)`) to `TileDataSim.gd` (copied in `clone()` so `PreviewEngine` stays deterministic).
+- [ ] Add deterministic storm zone generator in `HazardSystem.gd` (`plan_desert_sandstorm(state, events)`):
+  - Collect revealed/unrevealed desert-biome tiles (`is_desert_terrain()`); skip if fewer than a minimum threshold (e.g., `< 12` desert tiles).
+  - Pick a seed center tile and grow a contiguous blob/band (`radius 2–3`, ~`12–25` tiles) clipped to desert-biome tiles so it reads as a massive desert front.
+  - Exclude cities/unclaimed ruins from being destroyed (units standing on them still get hit or mitigated by city cover).
+- [ ] Resolve the storm in `TurnManager.gd` right after `execute_telegraphs` (`HazardSystem.execute_sandstorms(state, events)`):
+  - Collect all alive units inside warned tiles, apply flat damage via `DisplacementResolver.apply_flat_damage(..., 6, -1, events, false, true, null)` (minus cover mitigation if applicable), clear `sandstorm_warning`, and emit a single batch of `SimEvent`s (`SANDSTORM_STRIKE`, `DAMAGE`, `UNIT_DIE`).
+- [ ] Render unified outer perimeter border + diagonal wind streaks in `OverlayView.gd` and tile warning badge in `TilePreviewCard.gd`.
+- [ ] Add sweeping sand-wall particle VFX in `VfxLayer.gd` and procedural wind/grit SFX in `AudioManager.gd`.
+- [ ] Respect performance optimizations: only redraw `OverlayView` pulse timer when a sandstorm warning is active; keep `BoardView` static terrain buckets untouched while warning.
+
+### 10.5 Test Plan (`tests/test_runner.gd`)
+- [ ] Storm warning marks a large contiguous desert cluster (`>= 10` tiles) and does not leak onto non-desert biomes.
+- [ ] `GameState.clone()` preserves `sandstorm_warning` / `sandstorm_turns`.
+- [ ] End-of-turn strike kills a weak unit (e.g., `HP <= 6`) inside the zone, leaves a tough unit/mob (e.g., `Titan` / `Stone Troll`) alive with reduced HP, and spares units moved outside the zone.
+- [ ] Cover mitigation (if enabled) reduces damage on `desert_forest` / `city` tiles.
+- [ ] Warning clears cleanly after resolution and leaves terrain/ruins/cities intact.
+
+---
+
 ## Verification After Major Changes
 - Run Godot import pass: `--headless --path . --import`
-- Run simulation tests: `--headless --path . -s "res://tests/test_runner.gd"` (target: 127/127 passing)
+- Run simulation tests: `--headless --path . -s "res://tests/test_runner.gd"` (target: 131/131 passing)
 - Run scene smoke test: `--headless --path . "res://tests/TestScenes.tscn"` (target: 0 failures)

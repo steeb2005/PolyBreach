@@ -32,7 +32,8 @@ func clone() -> CitySim:
 	c.border_radius = border_radius
 	c.connected_to_capital = connected_to_capital
 	c.is_desert = is_desert
-	c.pending_level_ups = pending_level_ups.duplicate()
+	if not pending_level_ups.is_empty():
+		c.pending_level_ups = pending_level_ups.duplicate()
 	return c
 
 

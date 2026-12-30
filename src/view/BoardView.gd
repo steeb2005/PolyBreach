@@ -18,23 +18,41 @@ var _font_world: Font = null
 var _unit_anims: Dictionary = {} # unit_id -> { "kind": "attack"|"walk", "t": float, "dur": float }
 var _threatened_cells: Dictionary = {}
 var _attacker_cells: Dictionary = {}
-var _last_fire_frame: int = 0
+var _outlined_unit_ids: Dictionary = {} # unit_id -> true for fast anim redraw checks
 var _has_burning_forest: bool = false
-var _last_water_frame: int = 0
 var _has_water: bool = false
-var _last_city_fire_frame: int = 0
+var _has_dynamic_idle_anims: bool = false
 var _burning_city_entries: Array[Dictionary] = []
 var _prev_state_ref: GameState = null
 var _prev_reveal_tribe: int = -1
-var _prev_revealed: Dictionary = {}
+var _prev_fog_bytes: PackedByteArray = PackedByteArray()
 var _fog_clear_anims: Dictionary = {} # Vector2i -> elapsed seconds
 var _impact_holds: Dictionary = {}   # unit_id -> { "impact_id": int, "hp": int, "pos": Vector2i }
 
+# Per-mark_dirty O(1) lookup caches (eliminates O(Tiles x Units) & O(Tiles x Cities) scans!)
+var _cached_city_by_pos: Dictionary = {}
+var _cached_city_color_by_id: Dictionary = {}
+var _cached_alive_unit_by_pos: Dictionary = {}
+var _cached_dropped_relic_tiles: Array[TileDataSim] = []
+var _cached_smoke_tiles: Array[TileDataSim] = []
+var _diag_cells_water: Array = []
+var _diag_cells_fire: Array = []
+var _diag_buckets: Array[Dictionary] = []
+
+# GPU-animated tile sheets & shaders (0.00 ms CPU/frame for water, burning forest & besieged cities!)
+var _water_sheet: Texture2D = null
+var _fire_sheet: Texture2D = null
+var _water_shader_mat: ShaderMaterial = null
+var _fire_shader_mat: ShaderMaterial = null
+var _siege_shader_mat: ShaderMaterial = null
+var _shadow_poly: PackedVector2Array = PackedVector2Array()
+
 const FOG_CLEAR_DUR: float = 0.49
 const FOG_CLEAR_FRAMES: int = 7
+const DIAG_Z_BASE: int = -400
 
-# Split child layers so the 196-400 static tiles NEVER rebuild while panning/idling
-# and the red silhouette shader ONLY touches the few threatened/attacking sprites!
+# Split child layers so the 196-400 static tiles NEVER rebuild while panning/idling,
+# water/burning forests/sieges animate on the GPU, and red outlines pulse via modulate.a!
 var _static_layer: Node2D
 var _siege_layer: Node2D
 var _red_outline_layer: Node2D
@@ -55,7 +73,7 @@ const TITAN_STRIP_SCALE: float = 0.68
 const SHIP_STRIP_SCALE: float = 0.78
 const MOB_DRAW_SCALE: float = 0.64
 const BOSS_MOB_SCALE: float = 0.68
-const IDLE_DYN_INTERVAL: float = 0.16 # ~6 FPS for fire/idle sheet frames; 60 FPS during active anims
+const IDLE_DYN_INTERVAL: float = 0.16 # ~6 FPS ONLY when ships/relics/burning units exist; 0 Hz otherwise!
 
 const FACTION_BORDER_COLORS := {
 	"blue": Color("5cc2ff"),
@@ -71,13 +89,31 @@ func _ready() -> void:
 	_font_world = ThemeDB.fallback_font
 	_font_city = UiTheme.font_bold()
 
+	# Precompute reusable 12-vertex oval shadow polygon once
+	_shadow_poly.resize(12)
+	for i in range(12):
+		var a := TAU * float(i) / 12.0
+		_shadow_poly[i] = Vector2(cos(a) * 9.0, sin(a) * 3.0)
+
+	# Build GPU-animated horizontal strips for water (4 frames) & burning forest (2 frames)
+	_water_sheet = _build_strip_texture([
+		"tiles/water_0.png", "tiles/water_1.png", "tiles/water_2.png", "tiles/water_3.png"
+	])
+	_fire_sheet = _build_strip_texture([
+		"tiles/burning_forest_0.png", "tiles/burning_forest_1.png"
+	])
+	_water_shader_mat = _make_strip_shader_mat(4.0, 2.2)
+	_fire_shader_mat = _make_strip_shader_mat(2.0, 3.0)
+	_siege_shader_mat = _make_strip_shader_mat(4.0, 6.0)
+
 	_static_layer = Node2D.new()
 	_static_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_static_layer.draw.connect(_draw_static_board)
 	add_child(_static_layer)
 
 	_siege_layer = Node2D.new()
+	_siege_layer.z_index = -1
 	_siege_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_siege_layer.material = _siege_shader_mat
 	_siege_layer.draw.connect(_draw_siege_cities)
 	add_child(_siege_layer)
 
@@ -130,13 +166,139 @@ func _ready() -> void:
 	add_child(_city_label_layer)
 
 
+func _make_strip_shader_mat(frames: float, fps: float) -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = (
+		"shader_type canvas_item;\n"
+		+ "uniform float frames = 4.0;\n"
+		+ "uniform float fps = 2.2;\n"
+		+ "varying vec4 v_mod;\n"
+		+ "void vertex() {\n"
+		+ "\tv_mod = COLOR;\n"
+		+ "}\n"
+		+ "void fragment() {\n"
+		+ "\tfloat f = floor(mod(TIME * fps, frames));\n"
+		+ "\tfloat ux = clamp(UV.x, 0.0001, 0.9999);\n"
+		+ "\tvec2 uv = vec2((ux + f) / frames, UV.y);\n"
+		+ "\tCOLOR = texture(TEXTURE, uv) * v_mod;\n"
+		+ "}\n"
+	)
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	mat.set_shader_parameter("frames", frames)
+	mat.set_shader_parameter("fps", fps)
+	return mat
+
+
+func _build_strip_texture(rel_paths: Array[String]) -> Texture2D:
+	var imgs: Array[Image] = []
+	var fw := 0
+	var fh := 0
+	for rp: String in rel_paths:
+		var t := _get_tex(rp)
+		if t == null:
+			continue
+		var im := t.get_image()
+		if im == null:
+			continue
+		if fw == 0:
+			fw = im.get_width()
+			fh = im.get_height()
+		if im.get_format() != Image.FORMAT_RGBA8:
+			im = im.duplicate()
+			im.convert(Image.FORMAT_RGBA8)
+		imgs.append(im)
+	if imgs.is_empty() or fw <= 0 or fh <= 0:
+		return null
+	var count := rel_paths.size()
+	var strip := Image.create_empty(fw * count, fh, false, Image.FORMAT_RGBA8)
+	for i in range(count):
+		var src_im := imgs[mini(i, imgs.size() - 1)]
+		strip.blit_rect(src_im, Rect2i(0, 0, fw, fh), Vector2i(i * fw, 0))
+	return ImageTexture.create_from_image(strip)
+
+
+func _ensure_diag_buckets(num_diags: int) -> void:
+	if _static_layer == null:
+		return
+	while _diag_buckets.size() < num_diags:
+		var s := _diag_buckets.size()
+		var base_n := Node2D.new()
+		base_n.z_index = DIAG_Z_BASE + s * 3
+		base_n.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		base_n.draw.connect(_draw_diag_base.bind(s))
+		_static_layer.add_child(base_n)
+
+		var water_n := Node2D.new()
+		water_n.z_index = DIAG_Z_BASE + s * 3 + 1
+		water_n.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		water_n.material = _water_shader_mat
+		water_n.draw.connect(_draw_diag_water.bind(s))
+		_static_layer.add_child(water_n)
+
+		var fire_n := Node2D.new()
+		fire_n.z_index = DIAG_Z_BASE + s * 3 + 1
+		fire_n.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		fire_n.material = _fire_shader_mat
+		fire_n.draw.connect(_draw_diag_fire.bind(s))
+		_static_layer.add_child(fire_n)
+
+		var top_n := Node2D.new()
+		top_n.z_index = DIAG_Z_BASE + s * 3 + 2
+		top_n.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		top_n.draw.connect(_draw_diag_top.bind(s))
+		_static_layer.add_child(top_n)
+
+		_diag_buckets.append({ "base": base_n, "water": water_n, "fire": fire_n, "top": top_n })
+	for i in range(_diag_buckets.size()):
+		var active := i < num_diags
+		var bk: Dictionary = _diag_buckets[i]
+		(bk["base"] as Node2D).visible = active
+		(bk["top"] as Node2D).visible = active
+		if not active:
+			(bk["water"] as Node2D).visible = false
+			(bk["fire"] as Node2D).visible = false
+
+
 func mark_dirty() -> void:
 	_compute_telegraph_maps()
 	_update_fog_clear_triggers()
-	if _static_layer != null:
-		_static_layer.queue_redraw()
+	_rebuild_frame_caches()
+	if _static_layer != null and state != null:
+		var num_diags := state.width + state.height - 1
+		_ensure_diag_buckets(num_diags)
+		for s in range(num_diags):
+			var bk: Dictionary = _diag_buckets[s]
+			(bk["base"] as Node2D).queue_redraw()
+			(bk["top"] as Node2D).queue_redraw()
+			var has_w := s < _diag_cells_water.size() and not (_diag_cells_water[s] as Array).is_empty()
+			var wn := bk["water"] as Node2D
+			wn.visible = has_w
+			if has_w:
+				wn.queue_redraw()
+			var has_f := s < _diag_cells_fire.size() and not (_diag_cells_fire[s] as Array).is_empty()
+			var fn := bk["fire"] as Node2D
+			fn.visible = has_f
+			if has_f:
+				fn.queue_redraw()
 	if _siege_layer != null:
-		_siege_layer.queue_redraw()
+		_siege_layer.visible = not _burning_city_entries.is_empty()
+		if _siege_layer.visible:
+			_siege_layer.queue_redraw()
+	if _red_outline_layer != null:
+		_red_outline_layer.queue_redraw()
+	if _dynamic_layer != null:
+		_dynamic_layer.queue_redraw()
+	if _ui_badge_layer != null:
+		_ui_badge_layer.queue_redraw()
+	if _city_label_layer != null:
+		_city_label_layer.queue_redraw()
+
+
+func mark_dynamic_dirty() -> void:
+	# Lightweight refresh for unit-only movement/HP changes (skips rebuilding 196-400 static terrain tiles!)
+	_compute_telegraph_maps()
+	_rebuild_unit_cache_only()
 	if _red_outline_layer != null:
 		_red_outline_layer.queue_redraw()
 	if _dynamic_layer != null:
@@ -221,14 +383,15 @@ func trigger_unit_anim(unit_id: int, kind: String, dur: float = 0.48) -> void:
 		return
 	_unit_anims[unit_id] = { "kind": kind, "t": 0.0, "dur": dur }
 	_dynamic_layer.queue_redraw()
-	_red_outline_layer.queue_redraw()
+	if _outlined_unit_ids.has(unit_id):
+		_red_outline_layer.queue_redraw()
 
 
 func hold_unit_for_impact(impact_id: int, unit_id: int, pre_hp: int, pre_pos: Vector2i) -> void:
 	if unit_id < 0:
 		return
 	_impact_holds[unit_id] = { "impact_id": impact_id, "hp": maxi(1, pre_hp), "pos": pre_pos }
-	mark_dirty()
+	mark_dynamic_dirty()
 
 
 func release_impact(impact_id: int) -> void:
@@ -258,7 +421,8 @@ func trigger_walk_anim(unit_id: int, from_cell: Vector2i, to_cell: Vector2i, dur
 		"dur": dur,
 	}
 	_dynamic_layer.queue_redraw()
-	_red_outline_layer.queue_redraw()
+	if _outlined_unit_ids.has(unit_id):
+		_red_outline_layer.queue_redraw()
 
 
 func trigger_advance_anim(unit_id: int, from_cell: Vector2i, to_cell: Vector2i, atk_dur: float = 0.50, slide_dur: float = 0.28) -> void:
@@ -274,30 +438,39 @@ func trigger_advance_anim(unit_id: int, from_cell: Vector2i, to_cell: Vector2i, 
 		"dur": atk_dur + slide_dur,
 	}
 	_dynamic_layer.queue_redraw()
-	_red_outline_layer.queue_redraw()
+	if _outlined_unit_ids.has(unit_id):
+		_red_outline_layer.queue_redraw()
 
 
 func _update_fog_clear_triggers() -> void:
 	if state == null:
 		_prev_state_ref = null
 		_prev_reveal_tribe = -1
-		_prev_revealed.clear()
+		_prev_fog_bytes = PackedByteArray()
 		_fog_clear_anims.clear()
 		return
-	if state != _prev_state_ref or viewer_tribe_id != _prev_reveal_tribe:
+	if not state.fog_enabled:
 		_prev_state_ref = state
 		_prev_reveal_tribe = viewer_tribe_id
-		_prev_revealed.clear()
+		_prev_fog_bytes = PackedByteArray()
+		return
+	var tr := state.get_tribe(viewer_tribe_id)
+	var total := state.width * state.height
+	if tr == null or tr.fog.size() != total:
+		return
+	if state != _prev_state_ref or viewer_tribe_id != _prev_reveal_tribe or _prev_fog_bytes.size() != total:
+		_prev_state_ref = state
+		_prev_reveal_tribe = viewer_tribe_id
+		_prev_fog_bytes = tr.fog.duplicate()
 		_fog_clear_anims.clear()
-		for tile in state.tiles:
-			if state.is_tile_revealed(viewer_tribe_id, tile.pos):
-				_prev_revealed[tile.pos] = true
 		return
 	var newly_revealed: Array[Vector2i] = []
-	for tile in state.tiles:
-		if state.is_tile_revealed(viewer_tribe_id, tile.pos) and not _prev_revealed.has(tile.pos):
-			_prev_revealed[tile.pos] = true
-			newly_revealed.append(tile.pos)
+	var cur_fog := tr.fog
+	var w := state.width
+	for idx in range(total):
+		if cur_fog[idx] == 1 and _prev_fog_bytes[idx] == 0:
+			_prev_fog_bytes[idx] = 1
+			newly_revealed.append(Vector2i(idx % w, idx / w))
 	if newly_revealed.size() > 0 and newly_revealed.size() <= 45:
 		for cell: Vector2i in newly_revealed:
 			_fog_clear_anims[cell] = 0.0
@@ -307,22 +480,10 @@ func _process(delta: float) -> void:
 	if state == null:
 		return
 	_anim_time += delta
-	var redraw_static := false
-	if _has_burning_forest:
-		var ff := int(floor(_anim_time * 3.0)) % 2
-		if ff != _last_fire_frame:
-			redraw_static = true
-	if _has_water:
-		var wf := int(floor(_anim_time * 2.2)) % 4
-		if wf != _last_water_frame:
-			redraw_static = true
-	if not _burning_city_entries.is_empty():
-		var cf := int(floor(_anim_time * 6.0)) % 4
-		if cf != _last_city_fire_frame:
-			_last_city_fire_frame = cf
-			_siege_layer.queue_redraw()
-	if redraw_static:
-		_static_layer.queue_redraw()
+	# Red outlines pulse purely via CanvasItem.modulate.a (0 CPU redraws, 0 vertex rebuilds!)
+	if _red_outline_layer != null and (not _threatened_cells.is_empty() or not _attacker_cells.is_empty()):
+		_red_outline_layer.modulate.a = 0.78 + 0.22 * sin(_anim_time * 5.0)
+
 	var animating := false
 	if not _fog_clear_anims.is_empty():
 		animating = true
@@ -356,25 +517,26 @@ func _process(delta: float) -> void:
 		_flash_layer.queue_redraw()
 	if not _unit_anims.is_empty():
 		animating = true
+		var redraw_outlined := false
 		var expired: Array[int] = []
-		for uid in _unit_anims.keys():
+		for uid: int in _unit_anims.keys():
 			_unit_anims[uid]["t"] += delta
+			if _outlined_unit_ids.has(uid):
+				redraw_outlined = true
 			if _unit_anims[uid]["t"] >= _unit_anims[uid]["dur"]:
 				expired.append(uid)
 		for uid in expired:
 			_unit_anims.erase(uid)
-		if not _threatened_cells.is_empty() or not _attacker_cells.is_empty():
+		if redraw_outlined:
 			_red_outline_layer.queue_redraw()
 	if animating:
 		_dynamic_layer.queue_redraw()
-	else:
+	elif _has_dynamic_idle_anims:
 		_dyn_accum += delta
 		if _dyn_accum >= IDLE_DYN_INTERVAL:
 			_dyn_accum = 0.0
-			# Only redraw lightweight dynamic layer (NEVER the 196-400 static tiles!)
+			# Only tick dynamic layer when visible ships, dropped relics, or burning units actually exist!
 			_dynamic_layer.queue_redraw()
-			if not _threatened_cells.is_empty() or not _attacker_cells.is_empty():
-				_red_outline_layer.queue_redraw()
 
 
 func _get_tex(rel_path: String) -> Texture2D:
@@ -405,139 +567,237 @@ func _compute_telegraph_maps() -> void:
 			_threatened_cells[tp] = true
 
 
-# ==============================================================================
-# LAYER 1: STATIC TERRAIN, BORDERS, ROADS, RESOURCES & STRUCTURES (CACHED ON GPU!)
-# Rebuilt ONLY when mark_dirty() is called — 0.00 ms/frame while panning or idle!
-# ==============================================================================
-func _draw_static_board() -> void:
+func _rebuild_unit_cache_only() -> void:
+	_cached_alive_unit_by_pos.clear()
 	if state == null:
 		return
+	for u in state.units:
+		if u.alive:
+			_cached_alive_unit_by_pos[u.pos] = u
+
+
+func _rebuild_frame_caches() -> void:
+	_cached_city_by_pos.clear()
+	_cached_city_color_by_id.clear()
+	_cached_alive_unit_by_pos.clear()
+	_cached_dropped_relic_tiles.clear()
+	_cached_smoke_tiles.clear()
+	_burning_city_entries.clear()
+	_diag_cells_water.clear()
+	_diag_cells_fire.clear()
+	_has_water = false
+	_has_burning_forest = false
+	if state == null:
+		return
+
+	var num_diags := state.width + state.height - 1
+	_diag_cells_water.resize(num_diags)
+	_diag_cells_fire.resize(num_diags)
+	for s in range(num_diags):
+		_diag_cells_water[s] = []
+		_diag_cells_fire[s] = []
+
+	for c in state.cities:
+		_cached_city_by_pos[c.pos] = c
+		var tr := state.get_tribe(c.owner_tribe_id)
+		if tr != null:
+			_cached_city_color_by_id[c.id] = FACTION_BORDER_COLORS.get(tr.faction_color, Color.WHITE)
+
+	for u in state.units:
+		if u.alive:
+			_cached_alive_unit_by_pos[u.pos] = u
+
+	var fog_on := state.fog_enabled
+	var viewer_tr := state.get_tribe(viewer_tribe_id) if fog_on else null
+	var fog_arr := viewer_tr.fog if (viewer_tr != null and viewer_tr.fog.size() == state.width * state.height) else PackedByteArray()
+	var use_fog := fog_on and not fog_arr.is_empty()
+
+	for idx in range(state.tiles.size()):
+		if use_fog and fog_arr[idx] == 0:
+			continue
+		var tile := state.tiles[idx]
+		var cell := tile.pos
+		var diag_s := cell.x + cell.y
+		if tile.terrain == "water":
+			_has_water = true
+			if _water_sheet != null:
+				(_diag_cells_water[diag_s] as Array).append(cell)
+		elif tile.terrain == "burning_forest":
+			_has_burning_forest = true
+			if _fire_sheet != null:
+				(_diag_cells_fire[diag_s] as Array).append(cell)
+		if tile.dropped_relic != "" and (tile.ruin == "" or tile.ruin_claimed):
+			_cached_dropped_relic_tiles.append(tile)
+		if tile.has_smoke():
+			_cached_smoke_tiles.append(tile)
+		var city: CitySim = _cached_city_by_pos.get(cell, null)
+		if _is_site_being_captured(cell, city, tile):
+			var burning_sheet := _get_burning_city_sheet(city, tile)
+			if burning_sheet != null:
+				_burning_city_entries.append({
+					"cell": cell,
+					"origin": IsoGrid.grid_to_sprite_origin(cell),
+					"sheet": burning_sheet,
+				})
+
+
+# ==============================================================================
+# LAYER 1: DIAGONAL-BUCKETED STATIC TERRAIN & GPU-ANIMATED WATER / FIRE
+# Exact painter's order; 0.00 ms CPU/frame while panning, zooming, or idling!
+# ==============================================================================
+func _draw_diag_base(s: int) -> void:
+	if state == null or s >= _diag_buckets.size():
+		return
+	var canvas: Node2D = _diag_buckets[s]["base"]
+	var w := state.width
+	var h := state.height
+	var fog_tex := _get_tex("tiles/fog_0.png")
+	var r_min := maxi(0, s - w + 1)
+	var r_max := mini(h - 1, s)
+	for r in range(r_min, r_max + 1):
+		var c := s - r
+		var cell := Vector2i(c, r)
+		var origin := IsoGrid.grid_to_sprite_origin(cell)
+		if not state.is_tile_revealed(viewer_tribe_id, cell):
+			if fog_tex != null:
+				canvas.draw_texture(fog_tex, origin)
+			continue
+
+		var tile := state.tiles[r * w + c]
+		if tile.owner_city_id != -1:
+			var border_col: Color = _cached_city_color_by_id.get(tile.owner_city_id, Color.TRANSPARENT)
+			if border_col.a > 0.0:
+				_draw_territory_wall_edges(canvas, cell, tile.owner_city_id, border_col, true)
+
+		# GPU-animated water & burning forests render on their dedicated shader layer at z+1
+		if tile.terrain == "water" and _water_sheet != null:
+			continue
+		if tile.terrain == "burning_forest" and _fire_sheet != null:
+			continue
+
+		var tile_tex := _get_terrain_tex(tile, 0, 0)
+		if tile_tex != null:
+			canvas.draw_texture(tile_tex, origin)
+
+
+func _draw_diag_water(s: int) -> void:
+	if state == null or _water_sheet == null or s >= _diag_cells_water.size() or s >= _diag_buckets.size():
+		return
+	var cells: Array = _diag_cells_water[s]
+	if cells.is_empty():
+		return
+	var canvas: Node2D = _diag_buckets[s]["water"]
+	var tile_sz := Vector2(IsoGrid.TILE_W, IsoGrid.TILE_PAD + IsoGrid.TILE_H + IsoGrid.TILE_D)
+	for cell: Vector2i in cells:
+		canvas.draw_texture_rect(_water_sheet, Rect2(IsoGrid.grid_to_sprite_origin(cell), tile_sz), false)
+
+
+func _draw_diag_fire(s: int) -> void:
+	if state == null or _fire_sheet == null or s >= _diag_cells_fire.size() or s >= _diag_buckets.size():
+		return
+	var cells: Array = _diag_cells_fire[s]
+	if cells.is_empty():
+		return
+	var canvas: Node2D = _diag_buckets[s]["fire"]
+	var tile_sz := Vector2(IsoGrid.TILE_W, IsoGrid.TILE_PAD + IsoGrid.TILE_H + IsoGrid.TILE_D)
+	for cell: Vector2i in cells:
+		canvas.draw_texture_rect(_fire_sheet, Rect2(IsoGrid.grid_to_sprite_origin(cell), tile_sz), false)
+
+
+func _draw_diag_top(s: int) -> void:
+	if state == null or s >= _diag_buckets.size():
+		return
+	var canvas: Node2D = _diag_buckets[s]["top"]
 	var w := state.width
 	var h := state.height
 	var tile_sz := Vector2(IsoGrid.TILE_W, IsoGrid.TILE_PAD + IsoGrid.TILE_H + IsoGrid.TILE_D)
+	var r_min := maxi(0, s - w + 1)
+	var r_max := mini(h - 1, s)
 
-	# Pre-index cities O(1)
-	var city_by_pos: Dictionary = {}
-	for c in state.cities:
-		city_by_pos[c.pos] = c
+	for r in range(r_min, r_max + 1):
+		var c := s - r
+		var cell := Vector2i(c, r)
+		if not state.is_tile_revealed(viewer_tribe_id, cell):
+			continue
 
-	var fog_tex := _get_tex("tiles/fog_0.png")
-	var fire_frame := int(floor(_anim_time * 3.0)) % 2
-	var water_frame := int(floor(_anim_time * 2.2)) % 4
-	_last_fire_frame = fire_frame
-	_last_water_frame = water_frame
-	_has_burning_forest = false
-	_has_water = false
-	_burning_city_entries.clear()
+		var tile := state.tiles[r * w + c]
+		var origin := IsoGrid.grid_to_sprite_origin(cell)
 
-	for s in range(w + h - 1):
-		for r in range(h):
-			var c := s - r
-			if c < 0 or c >= w:
-				continue
-			var cell := Vector2i(c, r)
-			var origin := IsoGrid.grid_to_sprite_origin(cell)
-			if not state.is_tile_revealed(viewer_tribe_id, cell):
-				if fog_tex != null:
-					_static_layer.draw_texture(fog_tex, origin)
-				continue
+		if _threatened_cells.has(cell):
+			_draw_itb_hazard_stripes(canvas, cell)
 
-			var tile := state.get_tile(cell)
-			var border_col := Color.TRANSPARENT
-			if tile.owner_city_id != -1:
-				var owner_tid := state.get_tile_owner_tribe(cell)
-				var owner_tr := state.get_tribe(owner_tid)
-				if owner_tr != null:
-					border_col = FACTION_BORDER_COLORS.get(owner_tr.faction_color, Color.WHITE)
-					# Back border walls (NW, NE) render BEFORE this tile's terrain/mountains/structures
-					# so any tall mountain, forest, or building on this tile naturally stands IN FRONT of the wall!
-					_draw_territory_wall_edges(_static_layer, cell, tile.owner_city_id, border_col, true)
+		if tile.has_causeway:
+			var rt := _get_tex("structures/stone_causeway.png")
+			if rt != null:
+				canvas.draw_texture_rect(rt, Rect2(origin, tile_sz), false)
+		elif tile.has_road:
+			_draw_auto_road(canvas, cell, _cached_city_by_pos)
 
-			if tile.terrain == "burning_forest":
-				_has_burning_forest = true
-			elif tile.terrain == "water":
-				_has_water = true
-			var tile_tex := _get_terrain_tex(tile, fire_frame, water_frame)
-			if tile_tex != null:
-				_static_layer.draw_texture(tile_tex, origin)
+		var city: CitySim = _cached_city_by_pos.get(cell, null)
+		var is_capturing := _is_site_being_captured(cell, city, tile)
+		var has_burning_sheet := is_capturing and _get_burning_city_sheet(city, tile) != null
+		if not has_burning_sheet:
+			if tile.resource != "" and tile.building == "" and city == null:
+				var res_tex := _get_tex("tiles/resource_%s.png" % tile.get_resource_sprite_key())
+				if res_tex != null:
+					canvas.draw_texture_rect(res_tex, Rect2(origin, tile_sz), false)
 
-			if _threatened_cells.has(cell):
-				_draw_itb_hazard_stripes(_static_layer, cell)
+			if city != null:
+				var ctex := _get_city_tex(city)
+				if ctex != null:
+					canvas.draw_texture_rect(ctex, Rect2(origin, tile_sz), false)
+			elif tile.is_village:
+				var vtex := _get_tex("structures/village.png")
+				if vtex != null:
+					canvas.draw_texture_rect(vtex, Rect2(origin, tile_sz), false)
+			elif tile.building != "":
+				var btex := _get_building_tex(tile)
+				if btex != null:
+					canvas.draw_texture_rect(btex, Rect2(origin, tile_sz), false)
+			elif tile.ruin != "" and not tile.ruin_claimed:
+				var rtex: Texture2D = null
+				if tile.ruin == "ancient_armory" and tile.dropped_relic != "":
+					rtex = _get_tex("structures/ancient_armory_%s.png" % tile.dropped_relic)
+				if rtex == null:
+					rtex = _get_tex("structures/%s.png" % tile.ruin)
+				if rtex != null:
+					canvas.draw_texture_rect(rtex, Rect2(origin, tile_sz), false)
 
-			if tile.has_causeway:
-				var rt := _get_tex("structures/stone_causeway.png")
-				if rt != null:
-					_static_layer.draw_texture_rect(rt, Rect2(origin, tile_sz), false)
-			elif tile.has_road:
-				_draw_auto_road(_static_layer, cell, city_by_pos)
-
-			var city: CitySim = city_by_pos.get(cell, null)
-			var is_capturing := _is_site_being_captured(cell, city, tile)
-			var burning_sheet: Texture2D = _get_burning_city_sheet(city, tile) if is_capturing else null
-			if burning_sheet != null:
-				_burning_city_entries.append({ "origin": origin, "sheet": burning_sheet })
-			else:
-				if tile.resource != "" and tile.building == "" and city == null:
-					var res_tex := _get_tex("tiles/resource_%s.png" % tile.get_resource_sprite_key())
-					if res_tex != null:
-						_static_layer.draw_texture_rect(res_tex, Rect2(origin, tile_sz), false)
-
-				if city != null:
-					var ctex := _get_city_tex(city)
-					if ctex != null:
-						_static_layer.draw_texture_rect(ctex, Rect2(origin, tile_sz), false)
-				elif tile.is_village:
-					var vtex := _get_tex("structures/village.png")
-					if vtex != null:
-						_static_layer.draw_texture_rect(vtex, Rect2(origin, tile_sz), false)
-				elif tile.building != "":
-					var btex := _get_building_tex(tile)
-					if btex != null:
-						_static_layer.draw_texture_rect(btex, Rect2(origin, tile_sz), false)
-				elif tile.ruin != "" and not tile.ruin_claimed:
-					var rtex: Texture2D = null
-					if tile.ruin == "ancient_armory" and tile.dropped_relic != "":
-						rtex = _get_tex("structures/ancient_armory_%s.png" % tile.dropped_relic)
-					if rtex == null:
-						rtex = _get_tex("structures/%s.png" % tile.ruin)
-					if rtex != null:
-						_static_layer.draw_texture_rect(rtex, Rect2(origin, tile_sz), false)
-
-			# Front border walls (SE, SW) render AFTER this tile's terrain/structures,
-			# and BEFORE subsequent southern tiles so mountains/structures in front naturally occlude them!
-			if tile.owner_city_id != -1 and border_col.a > 0.0:
-				_draw_territory_wall_edges(_static_layer, cell, tile.owner_city_id, border_col, false)
+		if tile.owner_city_id != -1:
+			var border_col: Color = _cached_city_color_by_id.get(tile.owner_city_id, Color.TRANSPARENT)
+			if border_col.a > 0.0:
+				_draw_territory_wall_edges(canvas, cell, tile.owner_city_id, border_col, false)
 
 
 # ==============================================================================
-# LAYER 1.5: ANIMATED BESIEGED CITIES (1-2 draw calls @ 6 Hz, zero static rebuilds!)
+# LAYER 1.5: GPU-ANIMATED BESIEGED CITIES (0.00 ms CPU/frame!)
 # ==============================================================================
 func _draw_siege_cities() -> void:
 	if _burning_city_entries.is_empty():
 		return
 	var tile_sz := Vector2(IsoGrid.TILE_W, IsoGrid.TILE_PAD + IsoGrid.TILE_H + IsoGrid.TILE_D)
-	var src := Rect2(float(_last_city_fire_frame) * 144.0, 0.0, 144.0, 192.0)
 	for entry: Dictionary in _burning_city_entries:
-		_siege_layer.draw_texture_rect_region(entry["sheet"], Rect2(entry["origin"], tile_sz), src, Color.WHITE)
+		_siege_layer.draw_texture_rect(entry["sheet"], Rect2(entry["origin"], tile_sz), false)
 
 
 # ==============================================================================
 # LAYER 2: RED SILHOUETTE OUTLINES (ONLY THREATENED / ATTACKING SPRITES!)
+# Pulsed via CanvasItem.modulate.a in _process() — 0 redraws while idle!
 # ==============================================================================
 func _draw_red_outlines() -> void:
+	_outlined_unit_ids.clear()
 	if state == null or (_threatened_cells.is_empty() and _attacker_cells.is_empty()):
 		return
-	var pulse := 0.78 + 0.22 * sin(_anim_time * 5.0)
-	var ocol := Color(1.0, 1.0, 1.0, 0.94 * pulse)
+	var ocol := Color(1.0, 1.0, 1.0, 0.94)
 	var tile_sz := Vector2(IsoGrid.TILE_W, IsoGrid.TILE_PAD + IsoGrid.TILE_H + IsoGrid.TILE_D)
-	var offsets := [Vector2(-1.4, 0), Vector2(1.4, 0), Vector2(0, -1.4), Vector2(0, 1.4)]
+	var offsets: Array[Vector2] = [Vector2(-1.4, 0), Vector2(1.4, 0), Vector2(0, -1.4), Vector2(0, 1.4)]
 
 	# Threatened buildings / cities
 	for cell: Vector2i in _threatened_cells.keys():
 		if not state.is_tile_revealed(viewer_tribe_id, cell):
 			continue
 		var origin := IsoGrid.grid_to_sprite_origin(cell)
-		var city := state.get_city_at(cell)
+		var city: CitySim = _cached_city_by_pos.get(cell, null)
 		var tile := state.get_tile(cell)
 		var struct_tex: Texture2D = null
 		if city != null:
@@ -563,6 +823,7 @@ func _draw_red_outlines() -> void:
 		var draw_info := _get_unit_draw_info(u)
 		if draw_info.is_empty():
 			continue
+		_outlined_unit_ids[u.id] = true
 		var tex: Texture2D = draw_info["tex"]
 		var dst: Rect2 = draw_info["dst"]
 		var src: Rect2 = draw_info["src"]
@@ -571,17 +832,17 @@ func _draw_red_outlines() -> void:
 
 
 # ==============================================================================
-# LAYER 3: DYNAMIC ENTITIES ONLY (BURNING FIRE, RELICS, UNITS, SMOKE)
-# Zero 196-tile scans; units sorted by isometric depth (x + y)!
+# LAYER 3: DYNAMIC ENTITIES ONLY (RELICS, UNITS, SMOKE, FOG CLEAR)
+# Zero 400-tile scans; units sorted by isometric depth (x + y)!
 # ==============================================================================
 func _draw_dynamic_entities() -> void:
+	_has_dynamic_idle_anims = false
 	if state == null:
 		return
-	# 1. Dropped Relics (burning forests now animate cleanly on _static_layer in exact painter order!)
-	for tile in state.tiles:
-		if not state.is_tile_revealed(viewer_tribe_id, tile.pos):
-			continue
-		if tile.dropped_relic != "" and (tile.ruin == "" or tile.ruin_claimed):
+	# 1. Dropped Relics (pre-indexed on mark_dirty!)
+	if not _cached_dropped_relic_tiles.is_empty():
+		_has_dynamic_idle_anims = true
+		for tile in _cached_dropped_relic_tiles:
 			var rtex := _get_tex("relics/%s.png" % tile.dropped_relic)
 			if rtex != null:
 				var bob := sin(_anim_time * 3.5 + float(tile.pos.x + tile.pos.y)) * 1.5
@@ -607,14 +868,19 @@ func _draw_dynamic_entities() -> void:
 		return pa.y < pb.y
 	)
 
-	# Batch oval shadows first, then textured unit sprites!
+	# Batch oval shadows first using precomputed polygon (zero trig/allocs per unit!)
+	var shadow_col := Color(0.06, 0.05, 0.09, 0.50)
 	for u in visible_units:
-		_draw_ellipse(_dynamic_layer, _get_unit_foot(u), 9.0, 3.0, Color(0.06, 0.05, 0.09, 0.50))
+		_dynamic_layer.draw_set_transform(_get_unit_foot(u), 0.0, Vector2.ONE)
+		_dynamic_layer.draw_colored_polygon(_shadow_poly, shadow_col)
+	_dynamic_layer.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	for u in visible_units:
 		var draw_info := _get_unit_draw_info(u)
 		if draw_info.is_empty():
 			continue
+		if bool(draw_info.get("is_ship", false)):
+			_has_dynamic_idle_anims = true
 		var mod := Color.WHITE
 		if not u.is_mob and u.tribe_id == state.active_tribe_id and u.acted_this_turn and not u.can_move():
 			mod = Color(0.72, 0.74, 0.80, 1.0)
@@ -642,6 +908,7 @@ func _draw_dynamic_entities() -> void:
 			var ut_pos: Vector2i = _impact_holds[u.id]["pos"] if _impact_holds.has(u.id) else u.pos
 			var ut := state.get_tile(ut_pos)
 			if ut != null and ut.is_burning():
+				_has_dynamic_idle_anims = true
 				var burn_tex := _get_tex("vfx/unit_burning_sheet.png")
 				if burn_tex != null:
 					var b_frame := int(floor(_anim_time * 8.0 + float(u.id))) % 6
@@ -652,11 +919,11 @@ func _draw_dynamic_entities() -> void:
 					var dst := Rect2(foot.x - draw_sz.x * 0.5, foot.y - draw_sz.y + 3.0, draw_sz.x, draw_sz.y)
 					_dynamic_layer.draw_texture_rect_region(burn_tex, dst, Rect2(float(b_frame) * fw, 0.0, fw, fh), Color(1.0, 1.0, 1.0, 0.92))
 
-	# 3. Smoke clouds (sprite overlay from assets/sprites/tiles/smoke_0.png)
-	var smoke_tex := _get_tex("tiles/smoke_0.png")
-	if smoke_tex != null:
-		for tile in state.tiles:
-			if tile.has_smoke() and state.is_tile_revealed(viewer_tribe_id, tile.pos):
+	# 3. Smoke clouds (pre-indexed on mark_dirty!)
+	if not _cached_smoke_tiles.is_empty():
+		var smoke_tex := _get_tex("tiles/smoke_0.png")
+		if smoke_tex != null:
+			for tile in _cached_smoke_tiles:
 				_dynamic_layer.draw_texture(smoke_tex, IsoGrid.grid_to_sprite_origin(tile.pos))
 
 	# 4. Fog-clear bursting cloud animations (plays once when fog lifts on newly revealed tiles!)
@@ -700,7 +967,7 @@ func _draw_world_badges() -> void:
 			var rcol := Color(str(adef.get("color", "#5cd4c8")))
 			var gpos := Vector2(foot.x + 10.0, foot.y - 22.0)
 			_ui_badge_layer.draw_circle(gpos, 3.0, UiTheme.COL_INK)
-			_ui_badge_layer.draw_circle(gpos, 2.0, rcol if not u.ability_used_this_turn else Color(0.42, 0.40, 0.48, 0.8))
+			_ui_badge_layer.draw_circle(gpos, 2.0, rcol if (not u.ability_used_this_turn and u.ability_cooldown <= 0) else Color(0.42, 0.40, 0.48, 0.8))
 
 		var bar_w := 22.0
 		var bar_pos := Vector2(foot.x - bar_w * 0.5, foot.y + 2.0).round()
@@ -895,6 +1162,7 @@ func _get_unit_draw_info(u: UnitSim) -> Dictionary:
 					"tex": ship_tex,
 					"dst": Rect2(Vector2(foot.x - dw * 0.5 + lunge.x, foot.y - dh + 6.0 + lunge.y + bob).round(), Vector2(dw, dh)),
 					"src": Rect2(float(dir_idx) * fw, 0.0, fw, fh),
+					"is_ship": true,
 				}
 		var atk_tex := _get_tex("units/%s/%s_attack.png" % [fcol, u.unit_type])
 		var strip_tex := _get_tex("units/%s/%s_4dir.png" % [fcol, u.unit_type])
@@ -972,7 +1240,7 @@ func _get_city_tex(city: CitySim) -> Texture2D:
 
 
 func _is_site_being_captured(cell: Vector2i, city: CitySim, tile: TileDataSim) -> bool:
-	var occ := state.get_unit_at(cell)
+	var occ: UnitSim = _cached_alive_unit_by_pos.get(cell, null)
 	if occ == null or not occ.alive or occ.is_mob:
 		return false
 	if city != null and city.owner_tribe_id != occ.tribe_id:

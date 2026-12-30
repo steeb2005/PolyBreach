@@ -144,6 +144,16 @@ func _test_relic_abilities_and_preview() -> void:
 	assert_eq(m2.pos, Vector2i(4, 4), "m2 bumped into m1 and stopped")
 	assert_eq(m1.hp, 9, "m1 took 1 Bump dmg")
 	assert_eq(m2.hp, 9, "m2 took 1 Bump dmg")
+	assert_eq(mystic.ability_cooldown, 3, "Void Singularity enters 3-turn cooldown after cast")
+	TurnManager.start_tribe_turn(s, 0, ev)
+	assert_eq(mystic.ability_cooldown, 2, "Void Singularity cooldown decrements to 2 on next turn")
+	assert_true(not mystic.can_use_ability(), "Void Singularity cannot be cast back-to-back")
+	TurnManager.start_tribe_turn(s, 0, ev)
+	assert_eq(mystic.ability_cooldown, 1, "Void Singularity cooldown decrements to 1")
+	assert_true(not mystic.can_use_ability(), "Void Singularity still recharging")
+	TurnManager.start_tribe_turn(s, 0, ev)
+	assert_eq(mystic.ability_cooldown, 0, "Void Singularity cooldown reaches 0")
+	assert_true(mystic.can_use_ability(), "Void Singularity ready again after cooldown")
 
 	# Judgment Crest & Judgment Drop: ranged sky strike (can target enemies, caster stays put, no self-push)
 	for aid_kind: String in ["judgment_crest", "judgment_drop"]:
@@ -434,6 +444,25 @@ func _test_map_gen_and_ai_soak() -> void:
 	assert_true(not blue_cap.is_desert, "Non-desert rival capital stays non-desert")
 	assert_eq(sd.get_tile(blue_cap.pos).terrain, "field", "Non-desert rival capital sits on field tile")
 	assert_true(s.get_neutral_mobs().size() >= 4, "MapGenerator spawned neutral mobs")
+	var s_nomob := MapGenerator.generate_match(14, "domination", 4242, false, 2, "blue", false)
+	assert_true(not s_nomob.monsters_enabled, "No-monsters flag stored on GameState")
+	assert_eq(s_nomob.get_neutral_mobs().size(), 0, "MapGenerator spawned 0 mobs when monsters_enabled is false")
+	assert_eq(s_nomob.cities.size(), 2, "No-monsters match still places starting capitals")
+	var ruin_count := 0
+	for rt in s_nomob.tiles:
+		if rt.ruin != "":
+			ruin_count += 1
+	assert_true(ruin_count >= 4, "No-monsters match still places ruins (%d)" % ruin_count)
+	var armory_small := 0
+	for rt in s.tiles:
+		if rt.ruin == "ancient_armory":
+			armory_small += 1
+	assert_eq(armory_small, 1, "14x14 map spawns only 1 Ancient Armory relic ruin")
+	var armory_large := 0
+	for rt in sd.tiles:
+		if rt.ruin == "ancient_armory":
+			armory_large += 1
+	assert_eq(armory_large, 2, "18x18 map spawns only 2 Ancient Armory relic ruins")
 	var bad_fish := 0
 	var bad_beach := 0
 	var water_tiles := 0

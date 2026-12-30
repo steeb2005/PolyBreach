@@ -43,8 +43,9 @@ static func start_tribe_turn(state: GameState, tribe_id: int, events: Array[SimE
 	# Phase 1: Auto-capture held neutral Villages & enemy Cities (if capturing unit survived!)
 	_auto_capture_held_sites(state, tribe_id, events)
 
-	# Hazard Tick (hazards tick at start of round when Tribe 0 begins)
+	# Hazard Tick & dead-unit cleanup (runs once per round when Tribe 0 begins)
 	if tribe_id == 0 and state.turn > 1:
+		state.prune_dead_units()
 		HazardSystem.process_turn_start_hazards(state, events)
 
 	# Collect Stars
@@ -57,6 +58,8 @@ static func start_tribe_turn(state: GameState, tribe_id: int, events: Array[SimE
 		u.moved_this_turn = false
 		u.acted_this_turn = false
 		u.ability_used_this_turn = false
+		if u.ability_cooldown > 0:
+			u.ability_cooldown -= 1
 		u.escape_used = false
 		u.moved_distance = 0
 		u.stunned = false

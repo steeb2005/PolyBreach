@@ -14,11 +14,14 @@ var rng_step: int = 0
 var next_unit_id: int = 1
 var next_city_id: int = 1
 var fog_enabled: bool = true
+var monsters_enabled: bool = true
 
 var tiles: Array[TileDataSim] = []
 var units: Array[UnitSim] = []
 var cities: Array[CitySim] = []
 var tribes: Array[TribeSim] = []
+var _city_by_id: Dictionary = {}
+var _city_by_pos: Dictionary = {}
 
 
 func init_grid(w: int, h: int) -> void:
@@ -50,17 +53,32 @@ func clone() -> GameState:
 	s.next_unit_id = next_unit_id
 	s.next_city_id = next_city_id
 	s.fog_enabled = fog_enabled
+	s.monsters_enabled = monsters_enabled
 
-	s.tiles.resize(tiles.size())
-	for i in range(tiles.size()):
+	var n_tiles := tiles.size()
+	s.tiles.resize(n_tiles)
+	for i in range(n_tiles):
 		s.tiles[i] = tiles[i].clone()
 	for u in units:
-		s.units.append(u.clone())
+		if u.alive:
+			s.units.append(u.clone())
 	for c in cities:
-		s.cities.append(c.clone())
+		var cc := c.clone()
+		s.cities.append(cc)
+		s._city_by_id[cc.id] = cc
+		s._city_by_pos[cc.pos] = cc
 	for tr in tribes:
 		s.tribes.append(tr.clone())
 	return s
+
+
+func prune_dead_units() -> void:
+	var alive_only: Array[UnitSim] = []
+	for u in units:
+		if u.alive:
+			alive_only.append(u)
+	if alive_only.size() < units.size():
+		units = alive_only
 
 
 func next_rand_int(max_exclusive: int) -> int:
@@ -97,20 +115,32 @@ func get_unit_at(pos: Vector2i) -> UnitSim:
 
 
 func get_city_by_id(cid: int) -> CitySim:
+	var cached: CitySim = _city_by_id.get(cid, null)
+	if cached != null:
+		return cached
 	for c in cities:
 		if c.id == cid:
+			_city_by_id[cid] = c
 			return c
 	return null
 
 
 func get_city_at(pos: Vector2i) -> CitySim:
+	var cached: CitySim = _city_by_pos.get(pos, null)
+	if cached != null and cached.pos == pos:
+		return cached
 	for c in cities:
 		if c.pos == pos:
+			_city_by_pos[pos] = c
 			return c
 	return null
 
 
 func get_tribe(tid: int) -> TribeSim:
+	if tid >= 0 and tid < tribes.size():
+		var direct := tribes[tid]
+		if direct.id == tid:
+			return direct
 	for tr in tribes:
 		if tr.id == tid:
 			return tr
@@ -181,6 +211,8 @@ func add_city(c: CitySim) -> CitySim:
 		c.id = next_city_id
 		next_city_id += 1
 	cities.append(c)
+	_city_by_id[c.id] = c
+	_city_by_pos[c.pos] = c
 	claim_city_borders(c)
 	if c.owner_tribe_id >= 0:
 		reveal_fog(c.owner_tribe_id, c.pos, c.border_radius + 1)

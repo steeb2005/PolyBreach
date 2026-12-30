@@ -5,6 +5,7 @@ var _tribes_opt: OptionButton
 var _faction_opt: OptionButton
 var _seed_edit: LineEdit
 var _hotseat_chk: CheckBox
+var _monsters_chk: CheckBox
 var _speed_opt: OptionButton
 
 
@@ -56,7 +57,7 @@ func _build_menu() -> void:
 	# Outer brass-trimmed gothic stone chamber
 	var outer := PanelContainer.new()
 	outer.add_theme_stylebox_override("panel", UiTheme.panel_box(UiTheme.COL_BG, UiTheme.COL_BRASS, 3, 2))
-	outer.custom_minimum_size = Vector2(680, 535)
+	outer.custom_minimum_size = Vector2(680, 560)
 	center.add_child(outer)
 
 	var v := VBoxContainer.new()
@@ -164,6 +165,12 @@ func _build_menu() -> void:
 	)
 	cfg_grid.add_child(_speed_opt)
 
+	_add_lbl(cfg_grid, "Monsters:")
+	_monsters_chk = CheckBox.new()
+	_monsters_chk.text = "Spawn Neutral Monsters"
+	_monsters_chk.button_pressed = bool(MainGame.pending_config.get("monsters_enabled", true))
+	cfg_grid.add_child(_monsters_chk)
+
 	v.add_child(UiTheme.make_gothic_divider("Choose Chronicle"))
 
 	# 4 Gothic Mode Buttons
@@ -216,5 +223,6 @@ func _launch(mode: String) -> void:
 		"hotseat": _hotseat_chk.button_pressed,
 		"num_tribes": _tribes_opt.get_selected_id(),
 		"player_color": faction_colors[f_idx],
+		"monsters_enabled": _monsters_chk.button_pressed,
 	}
 	get_tree().change_scene_to_file("res://src/view/MainGame.tscn")

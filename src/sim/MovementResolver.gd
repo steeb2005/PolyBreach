@@ -9,20 +9,29 @@ static func get_reachable_tiles(state: GameState, unit: UnitSim) -> Array[Vector
 	var max_mp: float = float(unit.move_range)
 	var tr := state.get_tribe(unit.tribe_id)
 	var best_cost := { unit.pos: 0.0 }
+	var out_set: Dictionary = {}
 	var queue: Array[Vector2i] = [unit.pos]
+	var q_head := 0
 
-	while queue.size() > 0:
-		var cur := queue.pop_front() as Vector2i
+	# O(U) spatial index once per BFS instead of 5x O(U) scans per visited tile!
+	var unit_by_pos: Dictionary = {}
+	for u in state.units:
+		if u.alive:
+			unit_by_pos[u.pos] = u
+
+	var ortho: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	while q_head < queue.size():
+		var cur: Vector2i = queue[q_head]
+		q_head += 1
 		var cur_cost: float = best_cost[cur]
-		for dir: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		for dir: Vector2i in ortho:
 			var np: Vector2i = cur + dir
 			if not state.in_bounds(np):
 				continue
 			var tile := state.get_tile(np)
 			if not can_unit_enter_tile(state, unit, tile, tr):
 				continue
-			var occ := state.get_unit_at(np)
-			if occ != null and occ.alive:
+			if unit_by_pos.has(np):
 				continue
 
 			var step_cost := _tile_move_cost(unit, tile, tr, max_mp)
@@ -30,10 +39,17 @@ static func get_reachable_tiles(state: GameState, unit: UnitSim) -> Array[Vector
 			if next_cost <= max_mp + 0.001:
 				if not best_cost.has(np) or next_cost < best_cost[np]:
 					best_cost[np] = next_cost
-					if np != unit.pos and not out.has(np):
+					if np != unit.pos and not out_set.has(np):
+						out_set[np] = true
 						out.append(np)
-					# Enemy zone of control halts further movement unless flying
-					if not _adjacent_to_hostile(state, np, unit.tribe_id):
+					# Enemy zone of control halts further movement
+					var zoc := false
+					for zdir: Vector2i in ortho:
+						var adj: UnitSim = unit_by_pos.get(np + zdir, null)
+						if adj != null and adj.tribe_id != unit.tribe_id:
+							zoc = true
+							break
+					if not zoc:
 						queue.append(np)
 	return out
 
@@ -81,8 +97,12 @@ static func get_standard_attack_range_tiles(state: GameState, unit: UnitSim) -> 
 		var t := state.get_tile(unit.pos)
 		if t != null and t.terrain in ["mountain", "desert_mountain"]:
 			rng += 1
-	for y in range(state.height):
-		for x in range(state.width):
+	var y0 := maxi(0, unit.pos.y - rng)
+	var y1 := mini(state.height - 1, unit.pos.y + rng)
+	var x0 := maxi(0, unit.pos.x - rng)
+	var x1 := mini(state.width - 1, unit.pos.x + rng)
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
 			var p := Vector2i(x, y)
 			var dist := absi(p.x - unit.pos.x) + absi(p.y - unit.pos.y)
 			if dist >= 1 and dist <= rng and state.is_tile_revealed(unit.tribe_id, p):

@@ -15,8 +15,12 @@ static func get_ability_range_tiles(state: GameState, unit: UnitSim) -> Array[Ve
 		if ut != null and ut.terrain == "mountain":
 			rmax += 1
 	var ortho_only := aid in ["ram_punch", "kinetic_gauntlet", "joust_skewer", "shield_brace"] or (aid == "void_pull" and not unit.has_upgrade("void_all4"))
-	for y in range(state.height):
-		for x in range(state.width):
+	var y0 := maxi(0, unit.pos.y - rmax)
+	var y1 := mini(state.height - 1, unit.pos.y + rmax)
+	var x0 := maxi(0, unit.pos.x - rmax)
+	var x1 := mini(state.width - 1, unit.pos.x + rmax)
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
 			var p := Vector2i(x, y)
 			var dist := absi(p.x - unit.pos.x) + absi(p.y - unit.pos.y)
 			if dist < rmin or dist > rmax:
@@ -44,8 +48,12 @@ static func get_valid_targets(state: GameState, unit: UnitSim) -> Array[Vector2i
 		if ut != null and ut.terrain == "mountain":
 			rmax += 1
 
-	for y in range(state.height):
-		for x in range(state.width):
+	var y0 := maxi(0, unit.pos.y - rmax)
+	var y1 := mini(state.height - 1, unit.pos.y + rmax)
+	var x0 := maxi(0, unit.pos.x - rmax)
+	var x1 := mini(state.width - 1, unit.pos.x + rmax)
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
 			var p := Vector2i(x, y)
 			var dist := absi(p.x - unit.pos.x) + absi(p.y - unit.pos.y)
 			if dist < rmin or dist > rmax:
@@ -311,6 +319,7 @@ static func execute_ability(state: GameState, unit: UnitSim, target_pos: Vector2
 
 	unit.acted_this_turn = true
 	unit.ability_used_this_turn = true
+	unit.ability_cooldown = unit.get_ability_cooldown_turns()
 	if unit.alive and unit.has_skirmisher_escape() and not unit.escape_used:
 		events.append(SimEvent.make("VFX", unit.pos, unit.pos, 0, "skirmisher_ready", "Hit & Run!", unit.id))
 	return true

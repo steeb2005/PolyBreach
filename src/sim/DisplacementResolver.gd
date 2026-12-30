@@ -293,15 +293,20 @@ static func damage_building(state: GameState, pos: Vector2i, dmg: int, events: A
 static func trigger_overwatch_towers(state: GameState, moving_unit: UnitSim, events: Array[SimEvent]) -> void:
 	if moving_unit == null or not moving_unit.alive:
 		return
-	for y in range(state.height):
-		for x in range(state.width):
+	var y0 := maxi(0, moving_unit.pos.y - 2)
+	var y1 := mini(state.height - 1, moving_unit.pos.y + 2)
+	var x0 := maxi(0, moving_unit.pos.x - 2)
+	var x1 := mini(state.width - 1, moving_unit.pos.x + 2)
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var dist := absi(x - moving_unit.pos.x) + absi(y - moving_unit.pos.y)
+			if dist > 2:
+				continue
 			var p := Vector2i(x, y)
-			var t := state.get_tile(p)
+			var t := state.tiles[y * state.width + x]
 			if t.building == "overwatch_tower" and not t.overwatch_used and t.building_owner != moving_unit.tribe_id:
-				var dist := absi(p.x - moving_unit.pos.x) + absi(p.y - moving_unit.pos.y)
-				if dist <= 2:
-					t.overwatch_used = true
-					events.append(SimEvent.make("VFX", p, moving_unit.pos, 1, "overwatch", "Overwatch!"))
-					apply_flat_damage(state, moving_unit, 1, t.building_owner, events, false, false, null)
-					if not moving_unit.alive:
-						return
+				t.overwatch_used = true
+				events.append(SimEvent.make("VFX", p, moving_unit.pos, 1, "overwatch", "Overwatch!"))
+				apply_flat_damage(state, moving_unit, 1, t.building_owner, events, false, false, null)
+				if not moving_unit.alive:
+					return
